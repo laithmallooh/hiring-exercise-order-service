@@ -21,7 +21,7 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 import provider  # noqa: E402
-from app import db  # noqa: E402
+from app import db, provider_client  # noqa: E402
 from app.main import app  # noqa: E402
 
 
@@ -32,6 +32,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("SERVICE_LOG", str(tmp_path / "service.log"))
     db.init()
     provider.reset()
+    provider_client.forget_wait()  # a wait left over from another test means nothing now
     return TestClient(app)
 
 

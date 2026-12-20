@@ -4,7 +4,7 @@ import sqlite3
 import threading
 
 from app import db, log, pricing, provider_client
-from app.provider_client import OutOfStock, ProviderRefused, ProviderUnavailable  # noqa: F401  (main.py catches these)
+from app.provider_client import OutOfStock, ProviderBusy, ProviderRefused, ProviderUnavailable  # noqa: F401  (main.py catches these)
 
 
 class NoSuchOrder(Exception):

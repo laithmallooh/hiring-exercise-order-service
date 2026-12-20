@@ -209,3 +209,52 @@ def test_a_product_listed_twice_may_not_add_up_to_more_than_1000(client):
         {"sku": "KETTLE", "quantity": 600}, {"sku": "KETTLE", "quantity": 500}]})
     assert response.status_code == 422
     assert provider.calls() == []
+
+
+# --- When the provider asks us to wait (S3) --------------------------------------------
+
+def called_too_early():
+    return [reference for reference, what in provider.calls() if what == "too early"]
+
+
+def test_a_wait_of_one_second_is_sat_out(client):
+    import time
+
+    provider.set_plan([("busy", 1)])
+    started = time.monotonic()
+    assert place(client, {"KETTLE": 1}).status_code == 201
+    assert time.monotonic() - started >= 1
+    assert called_too_early() == []  # we never called during the wait
+
+
+def test_a_long_wait_answers_503_with_retry_after(client):
+    # Complaint 6: asked to wait 30 s, we kept calling and the wait never ended.
+    provider.set_plan([("busy", 30)])
+    response = place(client, {"KETTLE": 1})
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "30"
+    assert len(provider.calls()) == 1
+
+
+def test_during_a_long_wait_other_orders_do_not_call_the_provider(client):
+    provider.set_plan([("busy", 30)])
+    place(client, {"KETTLE": 1}, request_id="a")
+    response = place(client, {"TEA-BLACK": 1}, customer_id="cust-2", request_id="b")
+    assert response.status_code == 503
+    assert 1 <= int(response.headers["Retry-After"]) <= 30
+    assert len(provider.calls()) == 1  # the second order never reached the provider
+
+
+def test_the_wait_is_rounded_up_to_whole_seconds(client):
+    provider.set_plan([("busy", 2.5)])
+    response = place(client, {"KETTLE": 1})
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "3"
+
+
+def test_waits_count_as_attempts(client):
+    provider.set_plan([("busy", 0.1), ("busy", 0.1), ("busy", 0.1)])
+    response = place(client, {"KETTLE": 1})
+    assert response.status_code == 503
+    assert len(provider.calls()) == 3
+    assert called_too_early() == []
