@@ -33,11 +33,19 @@ class CreditRequest(BaseModel):
 
 
 def check_items(items):
-    """Turn the request's items into plain dicts, refusing unknown products."""
+    """Turn the request's items into plain dicts, refusing unknown products.
+
+    A product listed twice counts as one line, so its added-up quantity must
+    also be 1,000 or less.
+    """
     for item in items:
         if item.sku not in PRODUCTS:
             raise HTTPException(status_code=422, detail="Unknown product: " + item.sku)
-    return [{"sku": item.sku, "quantity": item.quantity} for item in items]
+    items = [{"sku": item.sku, "quantity": item.quantity} for item in items]
+    for sku, quantity in pricing.merge_quantities(items).items():
+        if quantity > 1000:
+            raise HTTPException(status_code=422, detail="More than 1000 of " + sku)
+    return items
 
 
 # --- Prices and stock ----------------------------------------------------------------
@@ -68,6 +76,9 @@ def create_order(request: OrderRequest, response: Response):
     except orders.DifferentCart:
         log.info("api", "response", status=409, customer=request.customer_id, request_id=request.request_id)
         raise HTTPException(status_code=409, detail="This request_id was already used with a different cart")
+    except orders.ProviderRefused as refused:
+        log.error("api", "response", status=502, customer=request.customer_id, request_id=request.request_id)
+        raise HTTPException(status_code=502, detail="The fulfilment provider refused the order: " + str(refused))
     except orders.ProviderUnavailable:
         log.info("api", "response", status=503, customer=request.customer_id, request_id=request.request_id)
         raise HTTPException(status_code=503, detail="Could not reach the fulfilment provider")

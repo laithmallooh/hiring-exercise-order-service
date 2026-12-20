@@ -18,6 +18,10 @@ class ProviderUnavailable(Exception):
     pass
 
 
+class ProviderRefused(Exception):
+    """The provider said our request makes no sense (422 other than out of stock): a bug on our side."""
+
+
 def place_order(customer_id, reference, priced):
     """Ask the provider to create the order, trying again if it fails. Returns the provider's order.
 
@@ -28,6 +32,9 @@ def place_order(customer_id, reference, priced):
     """
     items = [{"sku": line["sku"], "quantity": line["quantity"]} for line in priced["lines"]]
     amount_cents = pricing.to_cents(priced["total"])  # not int(total * 100): 19.99 * 100 is 1998.99...
+    # The provider accepts unknown products and an amount of 0, so we check before we send.
+    if not items or any(item["quantity"] < 1 for item in items) or amount_cents <= 0:
+        raise ProviderRefused("invalid order: %r for %r cents" % (items, amount_cents))
 
     for attempt in range(1, config.MAX_ATTEMPTS + 1):
         log.info("provider", "create_order", attempt=attempt, reference=reference,
@@ -50,9 +57,17 @@ def place_order(customer_id, reference, priced):
             if order["status"] == "live":
                 return order  # an earlier attempt (one that timed out) created it
             break  # this reference's order was cancelled: give up, the next try gets a new reference
-        if reply.status == 422:
-            log.info("provider", "reply", status=422, error=reply.body["error"], sku=reply.body.get("sku"))
+        if reply.status == 422 and reply.body.get("error") == "insufficient_stock":
+            log.info("provider", "reply", status=422, error="insufficient_stock", sku=reply.body.get("sku"))
+            # The provider keeps holding the lines it reserved before the missing one
+            # (the docs say it reserves nothing). Give that stock back.
+            released = provider.release(reference)
+            log.info("provider", "release", reference=reference, status=released.status,
+                     released=released.body.get("released"))
             raise OutOfStock(reply.body.get("sku"))
+        if reply.status == 422:
+            log.error("provider", "reply", status=422, error=reply.body.get("error"))
+            raise ProviderRefused(reply.body.get("error"))
         if reply.status == 429:
             log.warn("provider", "reply", status=429, retry_after=reply.retry_after)
         else:

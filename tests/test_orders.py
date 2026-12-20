@@ -176,3 +176,36 @@ def test_two_identical_requests_at_the_same_moment(client):
     assert sorted(created for _, created in results) == [False, True]  # one 201, one 200
     assert results[0][0] == results[1][0]
     assert len(live_orders()) == 1
+
+
+# --- Out of stock gives the reserved stock back (S2) -----------------------------------
+
+def test_out_of_stock_leaves_nothing_held(client):
+    # Complaint 5: kettles reserved before the missing grinder stayed held for good.
+    provider.reset(stock={"KETTLE": 5, "GRINDER": 0})
+    response = place(client, {"KETTLE": 2, "GRINDER": 1})
+    assert response.status_code == 409
+    assert provider.list_holds().body["holds"] == []
+    assert provider.stock("KETTLE") == 5
+
+
+def test_after_out_of_stock_the_same_request_can_succeed(client):
+    provider.reset(stock={"GRINDER": 0})
+    assert place(client, {"GRINDER": 1}).status_code == 409
+    provider.reset(stock={"GRINDER": 3})  # new stock came in
+    assert place(client, {"GRINDER": 1}).status_code == 201
+
+
+def test_another_refusal_is_not_out_of_stock(client, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(provider, "create_order", lambda *args, **kwargs: SimpleNamespace(
+        status=422, body={"error": "invalid_items"}, retry_after=None))
+    assert place(client, {"KETTLE": 1}).status_code == 502
+
+
+def test_a_product_listed_twice_may_not_add_up_to_more_than_1000(client):
+    response = client.post("/orders", json={"customer_id": "cust-1", "request_id": "req-1", "items": [
+        {"sku": "KETTLE", "quantity": 600}, {"sku": "KETTLE", "quantity": 500}]})
+    assert response.status_code == 422
+    assert provider.calls() == []
