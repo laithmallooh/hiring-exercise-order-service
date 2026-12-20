@@ -1,0 +1,812 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Order service explained</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;600;700&family=Geist+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--ink:light-dark(#121314,#eceef0);--card:light-dark(#ffffff,#1d1f22);--line:light-dark(#c8cace,#34373c);--mute:light-dark(#5b5f66,#a2a7ae);--acc:#ff4f00;--bad:light-dark(#c4161c,#ff6b6b);--badbg:light-dark(#fde8e8,#3a1d1f);--accbg:light-dark(#fff0e8,#3a2418);--good:light-dark(#0b5cad,#7db7ff);--goodbg:light-dark(#e6f0fb,#16263a)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:17px/1.6 "Geist",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(18px,3vw,36px) max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(28px,4vw,42px);line-height:1.15;margin:0 0 14px;text-wrap:balance}
+h2{font-size:20px;margin:0 0 8px}
+.mono,code,pre{font-family:"Geist Mono",ui-monospace,monospace}
+.story{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 22px;padding:0;list-style:none}
+.story li{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:15px}
+.story b{display:block;font-size:16px;margin-bottom:2px}
+.gold{background:var(--accbg);border-radius:12px;padding:12px 16px;margin:0 0 22px;font-size:16px}
+.tabs{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;margin-bottom:12px}
+.tabs button{flex:none}
+.mode{display:inline-flex;border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:14px}
+.mode button{border:0;border-radius:0;min-width:150px}
+button{font:inherit;font-size:15px;min-height:44px;padding:8px 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#m-b[aria-pressed=true]{background:var(--bad);border-color:var(--bad);color:#fff}
+#m-a[aria-pressed=true]{background:var(--good);border-color:var(--good);color:#fff}
+button.go{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700;min-width:120px}
+button:disabled{opacity:.4;cursor:default}
+#stage{position:relative;display:grid;gap:clamp(12px,3vw,44px);grid-template-columns:repeat(3,minmax(0,1fr));grid-template-areas:"c s p" "c d p";background:var(--card);border:1px solid var(--line);border-top:6px solid var(--bad);border-radius:16px;padding:clamp(12px,2vw,22px)}
+#stage.after{border-top-color:var(--good)}
+.node{border:2px solid var(--line);border-radius:14px;padding:12px;background:var(--bg);transition:border-color .3s,box-shadow .3s}
+.node.on{border-color:var(--acc);box-shadow:0 0 0 4px var(--accbg)}
+.node h3{margin:0;font-size:18px}
+.node .role{font-size:13px;color:var(--mute);margin:0 0 10px}
+#n-c{grid-area:c}#n-s{grid-area:s}#n-p{grid-area:p}#n-d{grid-area:d}
+.who{font-size:14px;color:var(--mute)}
+.big{font:600 34px/1.1 "Geist Mono",monospace;margin-top:8px;font-variant-numeric:tabular-nums}
+.big.bad{color:var(--bad)}
+.mid{font:600 20px "Geist Mono",monospace;margin-top:8px;font-variant-numeric:tabular-nums}
+.cap{font-size:13px;color:var(--mute)}
+.tag{display:inline-block;margin-top:10px;padding:3px 10px;border-radius:999px;background:var(--bg);border:1px solid var(--line);font-size:14px}
+.tag.bad{background:var(--badbg);border-color:var(--bad);color:var(--bad)}
+.tag.good{background:var(--goodbg);border-color:var(--good);color:var(--good)}
+.screen{margin-top:10px;font-size:14px;padding:8px;border-radius:8px;background:var(--card);border:1px dashed var(--line)}
+.now{font-size:18px;font-weight:600;color:var(--acc);margin-bottom:8px}
+.chips{display:flex;flex-wrap:wrap;gap:5px}
+.chip{font:12px "Geist Mono",monospace;padding:2px 7px;border-radius:6px;border:1px solid var(--line);color:var(--mute)}
+.chip.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.rows{display:grid;gap:6px;margin:4px 0 8px}
+.row{font-size:14px;padding:6px 8px;border-radius:8px;background:var(--card);border:1px solid var(--line)}
+.row.bad{background:var(--badbg);border-color:var(--bad);color:var(--bad)}
+.row.off{opacity:.55;text-decoration:line-through}
+.row.pend{border-style:dashed;color:var(--mute)}
+.pn{font-size:14px;color:var(--mute)}
+.empty{font-size:14px;color:var(--mute)}
+.pk{position:absolute;top:0;left:0;z-index:5;pointer-events:none;font:600 14px "Geist",sans-serif;white-space:nowrap;padding:7px 12px;border-radius:999px;background:var(--acc);color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+.pk.bad{background:var(--bad)}
+.pk.x{opacity:0;transition:opacity .8s}
+.ctrl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
+.ctrl .cnt{margin-inline-start:auto;color:var(--mute)}
+.say{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+#stp{font-size:13px;color:var(--mute);margin:0 0 4px}
+#txt{font-size:20px;line-height:1.55;margin:0;text-wrap:pretty}
+.calc{margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--accbg);font-size:16px}
+.need{margin-top:12px;padding:8px 12px;border-radius:10px;border:1px dashed var(--acc);font-size:14px}
+.fix{margin-top:12px;padding:12px;border-radius:10px;border:2px solid var(--bad);font-size:16px}
+.fix.ok{border-color:var(--good)}
+details{margin-top:12px}
+summary{cursor:pointer;color:var(--mute);font-size:15px;min-height:32px}
+pre{margin:8px 0 0;padding:12px;border-radius:10px;background:var(--bg);border:1px solid var(--line);font-size:13px;line-height:1.5;overflow-x:auto;white-space:pre}
+.ref{font:12px "Geist Mono",monospace;color:var(--mute);margin-top:6px}
+@media(max-width:820px){.story{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){#stage{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"c p" "s s" "d d"}.mode button{min-width:0}}
+@media(prefers-reduced-motion:reduce){.node,.pk.x{transition:none}}
+</style>
+</head>
+<body>
+<div class="band"><div class="wrap">
+<h1>How the order service works, why it broke, and how to fix it</h1>
+
+<h2>The project in four parts</h2>
+<ul class="story">
+<li><b>The customer</b>Taps "Buy" in the app on their phone.</li>
+<li><b>The shop: order service</b>The code we change, in the app folder. It takes the order and works out the price.</li>
+<li><b>The provider</b>An outside company. It holds the stock, takes the money from the customer's card, and ships.</li>
+<li><b>The database</b>The shop's ledger. Every order is written here. The file is data/orders.db.</li>
+</ul>
+<p class="gold">The golden rule: every order in the ledger has exactly one order at the provider, and the customer pays only once. Every complaint comes from breaking this rule.</p>
+
+<h2>Pick a story, then press "Next"</h2>
+<div class="tabs" id="tabs"></div>
+<div class="mode"><button id="m-b">Before the fix: what happened</button><button id="m-a">After the fix</button></div>
+
+<div id="stage">
+  <div class="node" id="n-c"><h3>Customer</h3><p class="role">The app on the phone</p><div id="v-c"></div></div>
+  <div class="node" id="n-s"><h3>Shop</h3><p class="role">order service, the code in app</p><div id="v-s"></div></div>
+  <div class="node" id="n-p"><h3>Provider</h3><p class="role">Holds stock, takes money from the card</p><div id="v-p"></div></div>
+  <div class="node" id="n-d"><h3>Ledger</h3><p class="role">The database, orders.db</p><div id="v-d"></div></div>
+</div>
+
+<div class="ctrl">
+  <button id="b-prev">Back</button>
+  <button id="b-next" class="go">Next</button>
+  <button id="b-play">Autoplay</button>
+  <button id="b-reset">Start over</button>
+  <span class="cnt" id="cnt"></span>
+</div>
+
+<div class="say">
+  <p id="stp"></p>
+  <p id="txt"></p>
+  <div id="calc"></div>
+  <div id="need"></div>
+  <div id="fix"></div>
+  <details><summary>Show the code and the evidence for this step</summary><pre id="code"></pre><div class="ref" id="ref"></div></details>
+</div>
+</div></div>
+
+<style>
+.chg{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:0 0 14px;background:var(--card)}
+.chg h3{margin:0 0 4px;font-size:18px}
+.chg .meta{font-size:13px;color:var(--mute);margin:0 0 8px}
+.chg pre{direction:ltr;text-align:left;overflow-x:auto;font-size:13px;padding:10px;border-radius:8px;background:var(--bg);border:1px solid var(--line);white-space:pre}
+.chg .lbl{font-size:13px;font-weight:600;margin:8px 0 2px}
+.chg .lbl.b{color:var(--bad)} .chg .lbl.a{color:var(--good)}
+</style>
+
+<div class="band"><div class="wrap" id="changes">
+<h2>The code changes, in the order we made them</h2>
+<p>Each step is one commit on GitHub. The repair of the old data (app/repair.py) is still in progress.</p>
+<div class="chg">
+<h3>1. Prices in whole cents, and the daily report</h3>
+<p class="meta">Complaints 3, 4 and 7.</p>
+<p class="meta" dir="ltr">S4 + S5 · commit 177c603 · app/pricing.py, app/provider_client.py, app/reports.py</p>
+<p><b>The problem:</b> Prices were worked out with decimal numbers (floats), which lose fractions of a cent: coffee came out at 24.82 instead of 24.84, a kettle was billed 19.98 instead of 19.99, six mugs gave one free mug instead of two, and the report counted cancelled orders.</p>
+<p><b>What changed:</b> All sums are now in whole cents. The discount is applied to one unit and rounded half up, then multiplied. One mug in three is free, the cheapest first. The amount sent to the provider is exact. The report counts confirmed orders only.</p>
+<details><summary>Show the code, before and after</summary>
+<p class="lbl b">Before</p><pre>def percent_off(unit_price, quantity, percent):
+    return round(unit_price * quantity * (1 - percent / 100), 2)
+
+# mugs: only ONE mug free, whatever the count
+cheapest[&quot;line_total&quot;] = round(cheapest[&quot;line_total&quot;] - cheapest[&quot;unit_price&quot;] * deal[&quot;free&quot;], 2)
+
+amount_cents = int(priced[&quot;total&quot;] * 100)      # 19.99 -&gt; 1998
+
+orders = db.orders_on(date)                     # cancelled orders counted too</pre>
+<p class="lbl a">After</p><pre>def percent_off(unit_cents, percent):          # one unit, half a cent rounds up
+    discounted = Decimal(unit_cents) * (100 - percent) / 100
+    return int(discounted.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+free_units = (units // 3) * 1                   # one free for every three mugs, cheapest first
+
+amount_cents = pricing.to_cents(priced[&quot;total&quot;])   # 19.99 -&gt; 1999 exactly
+
+orders = [o for o in db.orders_on(date) if o[&quot;status&quot;] == &quot;confirmed&quot;]</pre>
+</details></div>
+<div class="chg">
+<h3>2. One purchase, one provider order</h3>
+<p class="meta">Complaints 1 and 2, plus two identical requests at the same moment.</p>
+<p class="meta" dir="ltr">S1 + S6 · commit 0998e03 · app/db.py, app/orders.py, app/provider_client.py</p>
+<p><b>The problem:</b> Every retry used a new reference. When the provider timed out it had often created the order anyway, so each retry created and billed another order: cust-0027 paid four times.</p>
+<p><b>What changed:</b> Each purchase (customer + request_id) gets one row in a new purchases table, written before the call, with one fixed reference used on every attempt. A repeat answers 409 with the existing order, so a second order is impossible. If we still answer &quot;failed&quot;, anything that was created is cancelled and refunded. The same request_id with a different cart is refused with 409.</p>
+<details><summary>Show the code, before and after</summary>
+<p class="lbl b">Before</p><pre>for attempt in range(1, config.MAX_ATTEMPTS + 1):
+    reference = uuid.uuid4().hex     # a NEW reference every attempt
+    ...
+    except provider.ProviderTimeout:
+        continue                     # retry as if nothing was created</pre>
+<p class="lbl a">After</p><pre>CREATE TABLE IF NOT EXISTS purchases (
+    customer_id, request_id, cart, reference, created_at,
+    PRIMARY KEY (customer_id, request_id));   -- one row per purchase, written before the call
+
+# every attempt uses the SAME reference
+if reply.status == 409 and reply.body.get(&quot;error&quot;) == &quot;duplicate_reference&quot;:
+    order = reply.body[&quot;order&quot;]
+    if order[&quot;status&quot;] == &quot;live&quot;:
+        return order                 # an earlier (timed-out) attempt created it
+...
+undo_if_created(reference)          # we say &quot;failed&quot;: cancel and refund anything created</pre>
+</details></div>
+<div class="chg">
+<h3>3. Give back stock held after &quot;out of stock&quot;</h3>
+<p class="meta">Complaint 5.</p>
+<p class="meta" dir="ltr">S2 · commit a50aa3d · app/provider_client.py, app/main.py</p>
+<p><b>The problem:</b> When one product in a cart was missing, the provider kept holding the products before it, forever. Grinders sat in the warehouse belonging to no order.</p>
+<p><b>What changed:</b> After an out-of-stock reply we call release to give the stock back. Other 422 errors are no longer reported as out of stock, and we check the order ourselves before sending, because the provider accepts invalid ones.</p>
+<details><summary>Show the code, before and after</summary>
+<p class="lbl b">Before</p><pre>if reply.status == 422:
+    raise OutOfStock(reply.body.get(&quot;sku&quot;))   # held stock never released</pre>
+<p class="lbl a">After</p><pre>if not items or any(i[&quot;quantity&quot;] &lt; 1 for i in items) or amount_cents &lt;= 0:
+    raise ProviderRefused(...)                # we check: the provider accepts nonsense
+if reply.status == 422 and reply.body.get(&quot;error&quot;) == &quot;insufficient_stock&quot;:
+    provider.release(reference)               # give the held stock back
+    raise OutOfStock(...)                     # -&gt; 409
+if reply.status == 422:
+    raise ProviderRefused(...)                # other 422s are not &quot;out of stock&quot;</pre>
+</details></div>
+<div class="chg">
+<h3>4. Wait when the provider asks us to</h3>
+<p class="meta">Complaint 6.</p>
+<p class="meta" dir="ltr">S3 · commit 01eed7e · app/provider_client.py, app/main.py, app/config.py</p>
+<p><b>The problem:</b> The provider asked us to wait 30 seconds. We called again every 50 ms, and each early call restarted its wait, so orders failed for 7 minutes.</p>
+<p><b>What changed:</b> One shared &quot;do not call before&quot; time for the whole service. A wait of 2 s or less: we wait, then carry on. Longer: we answer 503 at once with Retry-After, without calling the provider.</p>
+<details><summary>Show the code, before and after</summary>
+<p class="lbl b">Before</p><pre>if reply.status == 429:
+    log.warn(&quot;provider&quot;, &quot;reply&quot;, status=429, retry_after=reply.retry_after)
+time.sleep(config.RETRY_PAUSE)      # 0.05 s, then call again: the wait restarts</pre>
+<p class="lbl a">After</p><pre>_wait_until = 0.0                   # ONE wait for the whole service
+def wait_for_provider():            # called before every create_order
+    remaining = seconds_to_wait()
+    if remaining &gt; config.LONGEST_WAIT:        # more than 2 s
+        raise ProviderBusy(remaining)          # -&gt; 503 + Retry-After (rounded up)
+    while remaining &gt; 0:
+        time.sleep(remaining + SAFETY_MARGIN)  # never call too early</pre>
+</details></div>
+<div class="chg">
+<h3>5. Shop credit never above 25.00</h3>
+<p class="meta">Rule in the README (no complaint).</p>
+<p class="meta" dir="ltr">S7 · commit 8bf1109 · app/db.py, app/main.py</p>
+<p><b>The problem:</b> Support could give any amount: two customers got 30.00 and 40.00.</p>
+<p><b>What changed:</b> Before adding credit we check, in one transaction, that the balance stays at or below 25.00; otherwise 409.</p>
+<details><summary>Show the code, before and after</summary>
+<p class="lbl b">Before</p><pre>def add_credit(customer_id, amount, note):
+    connection.execute(&quot;INSERT INTO credits ...&quot;)   # no limit at all</pre>
+<p class="lbl a">After</p><pre>CREDIT_LIMIT_CENTS = 2500
+connection.execute(&quot;BEGIN IMMEDIATE&quot;)        # check + insert in one transaction
+balance = ... SUM(amount) FROM credits WHERE customer_id = ?
+if to_cents(balance) + to_cents(amount) &gt; CREDIT_LIMIT_CENTS:
+    connection.execute(&quot;ROLLBACK&quot;)
+    raise CreditLimit()                      # -&gt; 409</pre>
+</details></div>
+</div></div>
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const m=n=>n.toFixed(2);
+const FILES=["main.py","orders.py","pricing.py","provider_client.py","db.py","reports.py","repair.py"];
+const B=(cust,owe)=>({cust,owe,paid:0,db:[],pv:[],holds:[],pn:[],screen:""});
+const P=(s,id,amt)=>{s.pv.push({id,amt,st:"live",orphan:false});s.paid=+(s.paid+amt).toFixed(2)};
+const D=(s,id,tot,pid,st)=>s.db.push({id,tot,pid,st:st||"confirmed",ch:st==="pending"?0:tot});
+const orphan=(s,...ids)=>s.pv.forEach(o=>{if(ids.includes(o.id))o.orphan=true});
+const pv=(s,id)=>s.pv.find(o=>o.id===id);
+const dbo=(s,id)=>s.db.find(o=>o.id===id);
+const pay=(s,d)=>s.paid=+(s.paid+d).toFixed(2);
+
+const C={
+create:`@app.post("/orders", status_code=201)
+def create_order(request: OrderRequest, response: Response):
+    items = check_items(request.items)
+    order, created = orders.create_order(
+        request.customer_id, request.request_id, items)`,
+find:`existing = db.find_order(customer_id, request_id)
+if existing is not None:
+    return existing, False      # same order again, status 200`,
+price:`priced = pricing.price_cart(items)
+# COFFEE 7.30 with 15% off  ->  6.21`,
+place:`amount_cents = int(priced["total"] * 100)
+for attempt in range(1, config.MAX_ATTEMPTS + 1):
+    reference = uuid.uuid4().hex
+    reply = provider.create_order(reference, customer_id,
+                items, amount_cents, timeout=config.PROVIDER_TIMEOUT)`,
+save:`INSERT INTO orders (customer_id, request_id, status,
+    provider_order_id, total, charged, created_at)
+VALUES (?, ?, 'confirmed', ?, ?, ?, ?)
+# charged = total  (our number, not the provider's)`,
+log1001:`07:31:07Z INFO orders   request customer=cust-0110 items=COFFEE:1
+07:31:07Z INFO provider create_order attempt=1 amount_cents=621
+07:31:07Z INFO provider reply status=200 provider_order=P-000001
+07:31:07Z INFO orders   stored order=1001 total=6.21
+07:31:07Z INFO api      response status=201 order=1001`,
+timeout:`except provider.ProviderTimeout:
+    log.warn("provider", "timeout", reference=reference)
+    time.sleep(config.RETRY_PAUSE)
+    continue            # try again, with a NEW reference`,
+docsTimeout:`# docs/provider-api.md line 43
+A request that timed out was not processed: no
+order was created and nobody was billed. Send it again.`,
+fail:`raise ProviderUnavailable()
+# main.py turns this into HTTP 503`,
+percent:`def percent_off(unit_price, quantity, percent):
+    return round(unit_price * quantity * (1 - percent / 100), 2)`,
+rule:`# README.md lines 143-146
+Percent off applies to the price of one unit. The result is
+rounded to the cent, and half a cent rounds up. Then it is
+multiplied by the quantity.`,
+cents:`amount_cents = int(priced["total"] * 100)
+# 19.99 * 100 = 1998.9999999999998
+# int() cuts the fraction  ->  1998`,
+mug:`# Enough for the deal: the cheapest one is free.
+cheapest = min(in_deal, key=unit_price_of)
+cheapest["line_total"] = round(cheapest["line_total"]
+    - cheapest["unit_price"] * deal["free"], 2)   # free = 1, always`,
+mugRule:`# README.md lines 148-151
+For every three mugs, one is free, and the free ones are the
+cheapest mugs in the order. With six mugs the two cheapest are free`,
+r422:`if reply.status == 422:
+    raise OutOfStock(reply.body.get("sku"))
+# no provider.release(reference) here`,
+holdsCsv:`# evidence/provider-holds.csv line 2
+a16c55f266714ef29453000deb52ed1a,GRINDER:2`,
+r429:`if reply.status == 429:
+    log.warn("provider", "reply", status=429,
+             retry_after=reply.retry_after)   # only logged
+...
+time.sleep(config.RETRY_PAUSE)                # 0.05 s`,
+log429:`12:10:04Z WARN provider reply status=429 retry_after=30.0
+12:10:04Z WARN provider reply status=429 retry_after=30.0
+12:10:04Z WARN provider reply status=429 retry_after=30.0
+12:10:04Z INFO api      response status=503`,
+cancel:`reply = provider.cancel_order(provider_order_id)
+reply = provider.set_amount(provider_order_id, 0)
+# replies are logged, never checked`,
+mark:`UPDATE orders SET status = 'cancelled', charged = 0 WHERE id = ?`,
+report:`SELECT * FROM orders
+WHERE substr(created_at, 1, 10) = ?
+ORDER BY id
+-- no "AND status = 'confirmed'"`,
+table:`CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_id TEXT NOT NULL,
+    request_id  TEXT NOT NULL,
+    ...
+);  -- no UNIQUE (customer_id, request_id)`
+};
+
+const F={
+pend:`# orders.py: keep a trace BEFORE calling the provider
+order_id = db.insert_pending(customer_id, request_id, priced)
+# status 'pending', no provider order yet`,
+ref:`# one reference per purchase, the same on every attempt
+reference = "%s:%s" % (customer_id, request_id)`,
+tmo:`except provider.ProviderTimeout:
+    found = provider.find_order(reference)
+    if found.status == 200:
+        return found.body["order"]     # it WAS created: use it
+    # 404: really not created, try again with the same reference`,
+confirm:`UPDATE orders
+SET status = 'confirmed', provider_order_id = ?,
+    charged = ?          -- what the provider billed
+WHERE id = ?`,
+honest:`# every attempt failed and find_order said 404 each time:
+raise ProviderUnavailable()     # 503, and nobody was billed
+# the pending row stays: a retry of the same request continues it`,
+resume:`existing = db.find_order(customer_id, request_id)
+if existing and existing["status"] == "pending":
+    return finish(existing)       # same purchase, same reference`,
+dec:`from decimal import Decimal, ROUND_HALF_UP
+CENT = Decimal("0.01")
+
+def percent_off(price, quantity, percent):
+    unit = Decimal(str(price)) * (100 - percent) / 100
+    unit = unit.quantize(CENT, rounding=ROUND_HALF_UP)
+    return unit * quantity`,
+cents:`total = sum(line_totals)          # a Decimal, e.g. Decimal("19.99")
+amount_cents = int(total * 100)   # exact: 1999`,
+mug:`prices = sorted(price of every mug unit in the order)
+free = len(prices) // 3           # buy 2, get 1 free
+discount = sum(prices[:free])     # the cheapest ones`,
+rel:`if reply.status == 422:
+    provider.release(reference)       # give back what was held
+    if reply.body["error"] == "insufficient_stock":
+        raise OutOfStock(reply.body.get("sku"))
+    raise BadRequest(reply.body["error"])`,
+rate:`if reply.status == 429:
+    blocked_until = now + reply.retry_after   # one value for the whole service
+    if reply.retry_after <= 2:
+        time.sleep(reply.retry_after)
+        continue
+    raise ProviderBusy(math.ceil(reply.retry_after))`,
+gate:`if blocked_until > now:
+    raise ProviderBusy(math.ceil(blocked_until - now))   # no call at all`,
+hdr:`except orders.ProviderBusy as busy:
+    raise HTTPException(status_code=503,
+        headers={"Retry-After": str(busy.seconds)})`,
+chk:`reply = provider.cancel_order(provider_order_id)
+if reply.status not in (200, 409):       # 409 = already cancelled
+    raise ProviderUnavailable()
+reply = provider.set_amount(provider_order_id, 0)
+if reply.status != 200:
+    raise ProviderUnavailable()`,
+rep:`SELECT * FROM orders
+WHERE substr(created_at, 1, 10) = ?
+  AND status = 'confirmed'
+ORDER BY id`,
+uniq:`CREATE UNIQUE INDEX IF NOT EXISTS one_purchase
+    ON orders (customer_id, request_id);`,
+second:`try:
+    order_id = db.insert_pending(customer_id, request_id, priced)
+except sqlite3.IntegrityError:
+    existing = wait_until_done(customer_id, request_id)
+    if same_cart(existing, items):
+        return existing, False       # 200, the same order
+    raise Conflict()                 # 409, a different cart`,
+repair:`def main():
+    live  = provider.list_orders().body["orders"]
+    holds = provider.list_holds().body["holds"]
+    ours  = db.all_orders()
+    cancel_orphans(live, ours)    # live at provider, no order of ours
+    cancel_duplicates(ours)       # same customer + request_id
+    release_stale_holds(holds)    # hold without a live order
+    reprice_all(ours)             # lines, total, provider amount, charged
+    check_everything()            # stop loudly if anything is still wrong`,
+orph:`for order in live:
+    if order["id"] not in our_provider_ids:
+        provider.cancel_order(order["id"])
+        provider.set_amount(order["id"], 0)    # refund in full`,
+dup:`for group in orders grouped by (customer_id, request_id):
+    keep, *extra = sorted(group, key=order id)
+    for order in extra:
+        cancel at provider, set_amount 0, mark cancelled`,
+hold:`for hold in holds:
+    if hold["reference"] not in live_references:
+        provider.release(hold["reference"])`,
+reprice:`right = price_cart(order lines)          # the new pricing code
+billed = provider amount_cents
+if billed > right: set_amount(right)     # refund the difference
+# billed < right: a decision, written in NOTES.md
+order.total = right; order.charged = what the provider billed`,
+check:`assert every confirmed order has exactly one live provider order
+assert no live provider order without a confirmed order
+assert no holds left
+assert nobody paid more than their orders cost`
+};
+
+const SUG="Proposed code sketch, not the final code";
+
+const SC=[
+{name:"A normal order",
+intro:"This is how an order works when everything goes right: a customer buys one bag of coffee, order 1001. Start here.",
+init:()=>B("cust-0110",6.21),
+steps:[
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"The customer taps \"Buy\". The app sends the shop: who the customer is, what they want, and a number for this purchase called request_id.",code:C.create,ref:"app/main.py:59-64"},
+{a:"s",b:"d",l:"find_order",f:"orders.py",t:"First the shop checks its ledger: have we seen this purchase before? If yes, it returns the same order, so it never sells twice.",code:C.find,ref:"app/orders.py:16-19"},
+{a:"d",b:"s",l:"not found",f:"db.py",t:"The ledger says: this is a new purchase.",code:C.find,ref:"app/db.py:83-92"},
+{a:"s",b:"s",l:"",f:"pricing.py",t:"The shop works out the price. Coffee is 7.30 with 15% off, so it costs 6.21.",code:C.price,ref:"app/pricing.py:6-35"},
+{a:"s",b:"p",l:"create_order 621",f:"provider_client.py",t:"The shop has no warehouse. So it asks the provider to reserve the item and take 6.21 from the customer's card.",code:C.place,ref:"app/provider_client.py:22-33",fx:s=>P(s,"P-000001",6.21)},
+{a:"p",b:"s",l:"OK: P-000001",f:"provider_client.py",t:"The provider answers: done, my order number is P-000001. Note that the money is taken at this moment.",code:C.log1001,ref:"data/service.log:3"},
+{a:"s",b:"d",l:"save_order",f:"db.py",t:"The shop writes order 1001 in its ledger, next to the provider's number.",code:C.save,ref:"app/db.py:55-71",fx:s=>D(s,1001,6.21,"P-000001")},
+{a:"s",b:"c",l:"Ordered 201",f:"main.py",t:"The shop tells the customer: your order is placed. Everything matches: one order in the ledger, one at the provider, one payment. This is the golden rule that every problem breaks.",code:C.log1001,ref:"data/service.log:1-5"}
+]},
+
+{name:"Charged twice",
+intro:"Complaint 1: customer cust-0015 ordered a kettle and tea, order 1209, and was charged twice.",
+init:()=>B("cust-0015",27.59),
+fix:"The fix: after a timeout, ask the provider before trying again. Press \"After the fix\" at the top to see it.",
+steps:[
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"The customer orders once: a kettle and two bags of tea, 27.59.",code:C.create,ref:"data/service.log:1432"},
+{a:"s",b:"p",l:"attempt 1",f:"provider_client.py",t:"The shop calls the provider. The provider creates order P-000236 and takes 27.59.",code:C.place,ref:"data/service.log:1433",fx:s=>P(s,"P-000236",27.59)},
+{a:"p",b:"s",l:"reply",bad:1,f:"provider_client.py",t:"But the reply took more than one second and was cut off. This is called a timeout. The shop never learns that the order was created.",code:C.docsTimeout,ref:"docs/provider-api.md:43-46"},
+{a:"s",b:"s",l:"",f:"provider_client.py",t:"The shop believes the docs, which say nothing was created, so it decides to try again as if it were new.",code:C.timeout,ref:"app/provider_client.py:34-37"},
+{a:"s",b:"p",l:"attempt 2",f:"provider_client.py",t:"The second attempt creates a second order, P-000237, and takes the money again.",code:C.place,ref:"data/service.log:1435",fx:s=>P(s,"P-000237",27.59)},
+{a:"p",b:"s",l:"OK: P-000237",f:"provider_client.py",t:"This time the reply arrives.",code:C.place,ref:"data/service.log:1436"},
+{a:"s",b:"d",l:"save 1209",f:"db.py",t:"The shop writes order 1209 with P-000237 only. It does not even know about P-000236. We call it an orphan order, shown in red.",code:C.save,ref:"data/service.log:1437",fx:s=>{D(s,1209,27.59,"P-000237");orphan(s,"P-000236")}},
+{a:"s",b:"c",l:"Ordered 201",f:"main.py",t:"The customer sees one order but paid twice. Look at the customer box: paid 55.18, should be 27.59.",code:`P-000236,...,cust-0015,KETTLE:1 TEA-BLACK:2,2759,live
+P-000237,...,cust-0015,KETTLE:1 TEA-BLACK:2,2759,live`,ref:"evidence/provider-export.csv:237-238"}
+]},
+
+{name:"\"Failed\", then paid 4 times",
+intro:"Complaint 2: customer cust-0027, order 1126. The app said the order failed, so the customer pressed \"Buy\" again.",
+init:()=>B("cust-0027",52.39),
+fix:"The fix: the same timeout fix, plus writing a trace of the purchase in the ledger before calling the provider. Press \"After the fix\".",
+steps:[
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"The customer orders 2 kettles and 2 coffees, 52.39.",code:C.create,ref:"data/service.log:701"},
+{a:"s",b:"p",l:"attempt 1",f:"provider_client.py",t:"Attempt 1 creates P-000145 and takes the money.",code:C.place,ref:"data/service.log:702",fx:s=>P(s,"P-000145",52.39)},
+{a:"p",b:"s",l:"reply",bad:1,f:"provider_client.py",t:"Timeout: the reply is cut off.",code:C.timeout,ref:"data/service.log:703"},
+{a:"s",b:"p",l:"attempt 2",f:"provider_client.py",t:"Attempt 2: a second order, P-000146, and a second payment.",code:C.timeout,ref:"data/service.log:704",fx:s=>P(s,"P-000146",52.39)},
+{a:"p",b:"s",l:"reply",bad:1,f:"provider_client.py",t:"Timeout again.",code:C.timeout,ref:"data/service.log:705"},
+{a:"s",b:"p",l:"attempt 3",f:"provider_client.py",t:"Attempt 3: a third order, P-000147, and a third payment.",code:C.timeout,ref:"data/service.log:706",fx:s=>P(s,"P-000147",52.39)},
+{a:"p",b:"s",l:"reply",bad:1,f:"provider_client.py",t:"A third timeout. No attempts left.",code:C.timeout,ref:"data/service.log:707"},
+{a:"s",b:"c",l:"Failed 503",f:"main.py",t:"The shop tells the customer: the order failed. But the customer paid three times, and the ledger is empty.",code:C.fail,ref:"data/service.log:708-709",fx:s=>{orphan(s,"P-000145","P-000146","P-000147");s.screen="On screen: we could not place your order"}},
+{a:"c",b:"s",l:"POST /orders again",f:"main.py",t:"A minute later the customer presses \"Buy\" again, with the same purchase number.",code:C.create,ref:"data/service.log:710",fx:s=>s.screen=""},
+{a:"s",b:"d",l:"find_order",f:"orders.py",t:"The shop checks the ledger and finds nothing, because the failed attempts were never written. So it thinks this is a new purchase.",code:C.find,ref:"app/orders.py:16-19"},
+{a:"s",b:"p",l:"attempt 1",f:"provider_client.py",t:"A fourth order, P-000148, and a fourth payment.",code:C.place,ref:"data/service.log:711",fx:s=>P(s,"P-000148",52.39)},
+{a:"s",b:"d",l:"save 1126",f:"db.py",t:"This time it works, and order 1126 is written in the ledger.",code:C.save,ref:"data/service.log:712-713",fx:s=>D(s,1126,52.39,"P-000148")},
+{a:"s",b:"c",l:"Ordered 201",f:"main.py",t:"The result: one order in the ledger, four at the provider, and the customer paid four times.",code:`P-000145 ... 5239 live
+P-000146 ... 5239 live
+P-000147 ... 5239 live
+P-000148 ... 5239 live`,ref:"evidence/provider-export.csv:146-149"}
+]},
+
+{name:"Off by a few cents",
+intro:"Complaint 3 has two small maths mistakes: one in how the discount is applied, one in turning the total into cents.",
+init:()=>B("cust-0020",24.84),
+fix:"The fix: do the maths with Decimal instead of float, and apply the discount to one unit. Press \"After the fix\".",
+steps:[
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"Order 1017 has 4 bags of coffee.",code:C.create,ref:"data/service.log:90"},
+{a:"s",b:"s",l:"",f:"pricing.py",t:"The code applies the discount to the whole line at once.",code:C.percent,ref:"app/pricing.py:46-47",calc:["What the code does","7.30 × 4 × 0.85 = 24.82"]},
+{a:"s",b:"s",l:"",f:"pricing.py",t:"But the rule says: discount the price of one bag first, round it, then multiply by the quantity.",code:C.rule,ref:"README.md:143-146",calc:["The right way","7.30 × 0.85 = 6.205 → 6.21, and 6.21 × 4 = 24.84"]},
+{a:"s",b:"p",l:"create_order 2482",f:"provider_client.py",t:"The customer was charged 24.82, which is 2 cents too little.",code:C.place,ref:"data/service.log:91-93",fx:s=>{P(s,"P-000020",24.82);D(s,1017,24.82,"P-000020")}},
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"The second mistake is in another order: 1267, one kettle at 19.99. The price here is right.",code:C.create,ref:"data/service.log:1785",fx:s=>{s.cust="cust-0156";s.owe=19.99;s.paid=0;s.db=[];s.pv=[]}},
+{a:"s",b:"s",l:"",f:"provider_client.py",t:"When turning 19.99 into cents, the computer gets 1998.9999, and int() cuts off the fraction, giving 1998.",code:C.cents,ref:"app/provider_client.py:25",calc:["In Python","19.99 × 100 = 1998.9999… → int → 1998"]},
+{a:"s",b:"p",l:"create_order 1998",f:"provider_client.py",t:"The provider took 19.98, but the ledger says 19.99. The two numbers do not match.",code:C.cents,ref:"data/service.log:1786-1788",fx:s=>{P(s,"P-000301",19.98);D(s,1267,19.99,"P-000301")}}
+]},
+
+{name:"The mug deal",
+intro:"Complaint 4: customer cust-0035 bought 6 medium mugs, order 1111. The deal: buy 2, get the third free.",
+init:()=>B("cust-0035",24.00),
+fix:"The fix: the number of free mugs is the number of mugs divided by 3. Press \"After the fix\".",
+steps:[
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"6 medium mugs, 6.00 each.",code:C.create,ref:"data/service.log:621"},
+{a:"s",b:"s",l:"",f:"pricing.py",t:"The price before the deal is 36.00.",code:C.mug,ref:"app/pricing.py:22",calc:["Before the deal","6 × 6.00 = 36.00"]},
+{a:"s",b:"s",l:"",f:"pricing.py",t:"The code makes only one mug free, whatever the number.",code:C.mug,ref:"app/pricing.py:57-66",calc:["What the code does","36.00 − 6.00 = 30.00"]},
+{a:"s",b:"s",l:"",f:"pricing.py",t:"But with 6 mugs, two should be free.",code:C.mugRule,ref:"README.md:148-151",calc:["The right way","6 ÷ 3 = 2 free, 36.00 − 12.00 = 24.00"]},
+{a:"s",b:"p",l:"create_order 3000",f:"provider_client.py",t:"The customer paid 30.00 instead of 24.00: 6.00 too much.",code:`P-000129,...,cust-0035,MUG-MEDIUM:6,3000,live`,ref:"evidence/provider-export.csv:130",fx:s=>{P(s,"P-000129",30);D(s,1111,30,"P-000129")}}
+]},
+
+{name:"\"Out of stock\" but it is there",
+intro:"Complaint 5: the provider reserves items one line at a time. If a line in the middle is short, what was reserved before it stays reserved forever.",
+init:()=>{const s=B("cust-0092",0);s.pn=["Grinders free to sell: 2 (example)","Teapots free to sell: 0"];return s},
+fix:"The fix: on every refusal, ask the provider to give back what it reserved. Press \"After the fix\".",
+steps:[
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"Customer cust-0092 orders 2 grinders and 1 teapot.",code:C.create,ref:"data/service.log:1625"},
+{a:"s",b:"p",l:"create_order",f:"provider_client.py",t:"The order reaches the provider.",code:C.place,ref:"data/service.log:1625"},
+{a:"p",b:"p",l:"",f:"provider_client.py",t:"The provider starts with the first line: it puts 2 grinders aside. This is called a hold.",code:`GRINDER:2   reserved
+TEAPOT:1    ...`,ref:"docs/provider-api.md:28",fx:s=>{s.holds=["a16c… GRINDER:2"];s.pn=["Grinders free to sell: 0 (example)","Teapots free to sell: 0"]}},
+{a:"p",b:"s",l:"Refused: TEAPOT",f:"provider_client.py",t:"Then it finds there is no teapot, so it refuses the order. But the grinders stay aside.",code:`reply status=422 error=insufficient_stock sku=TEAPOT`,ref:"data/service.log:1626"},
+{a:"s",b:"c",l:"Out of stock 409",f:"provider_client.py",t:"The shop tells the customer \"out of stock\", and never asks the provider to give the grinders back.",code:C.r422,ref:"app/provider_client.py:42-44"},
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"The next day another customer, cust-0137, orders one grinder.",code:C.create,ref:"data/service.log:2189",fx:s=>{s.cust="cust-0137"}},
+{a:"s",b:"p",l:"create_order",f:"provider_client.py",t:"The order reaches the provider.",code:C.place,ref:"data/service.log:2190"},
+{a:"p",b:"s",l:"Refused: GRINDER",f:"provider_client.py",t:"None free to sell, because the grinders are still held for an order refused yesterday.",code:C.holdsCsv,ref:"evidence/provider-holds.csv:2"},
+{a:"s",b:"c",l:"Out of stock 409",f:"main.py",t:"The customer hears \"out of stock\" while the item sits in the warehouse.",code:`api response status=409 customer=cust-0137`,ref:"data/service.log:2193",fx:s=>s.screen="On screen: out of stock"}
+]},
+
+{name:"The lunchtime outage (429)",
+intro:"Complaint 6: on 4 November at 12:10 the provider said: \"I am busy, wait 30 seconds\".",
+init:()=>{const s=B("cust-0024",0);s.pn=["\"Wait\" replies: 0","Customers told \"failed\": 0"];return s},
+fix:"The fix: respect the wait, make no calls during it, and tell the customer when to try again. Press \"After the fix\".",
+steps:[
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"At 12:10:04 an order arrives from customer cust-0024.",code:C.create,ref:"data/service.log:971"},
+{a:"s",b:"p",l:"attempt 1",f:"provider_client.py",t:"The shop calls the provider.",code:C.place,ref:"data/service.log:972"},
+{a:"p",b:"s",l:"Wait 30 seconds",f:"provider_client.py",t:"The provider answers: wait 30 seconds.",code:`12:10:04Z WARN provider reply status=429 retry_after=30.0`,ref:"data/service.log:973",fx:s=>s.pn=["\"Wait\" replies: 1","Customers told \"failed\": 0","Asked to wait until 12:10:34"]},
+{a:"s",b:"s",l:"",f:"provider_client.py",t:"The code only writes the number in the log, then waits 0.05 seconds instead of 30.",code:C.r429,ref:"app/provider_client.py:45-49"},
+{a:"s",b:"p",l:"attempts 2 and 3",n:2,f:"provider_client.py",t:"And it calls twice more right away. The provider still says: wait.",code:C.log429,ref:"data/service.log:974-977",fx:s=>s.pn=["\"Wait\" replies: 3","Customers told \"failed\": 0","Asked to wait until 12:10:34"]},
+{a:"s",b:"c",l:"Failed 503",f:"main.py",t:"The customer hears \"failed\", and nobody tells them when to try again.",code:C.fail,ref:"data/service.log:978-979",fx:s=>{s.pn=["\"Wait\" replies: 3","Customers told \"failed\": 1","Asked to wait until 12:10:34"];s.screen="On screen: order failed"}},
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"10 seconds later another customer arrives, cust-0022.",code:C.create,ref:"data/service.log:980",fx:s=>{s.cust="cust-0022";s.screen=""}},
+{a:"s",b:"p",l:"3 attempts",n:3,f:"provider_client.py",t:"Same story: three attempts during the wait, then \"failed\".",code:C.log429,ref:"data/service.log:981-988",fx:s=>{s.pn=["\"Wait\" replies: 6","Customers told \"failed\": 2"];s.screen="On screen: order failed"}},
+{a:"p",b:"p",l:"",f:"provider_client.py",t:"This went on until 12:16:44, about 7 minutes. Maybe each call during the wait makes the wait longer; this is not tested yet.",code:`12:10:04Z ... status=429 retry_after=30.0   (first)
+12:16:44Z ... status=429 retry_after=30.0   (last)`,ref:"data/service.log:973 and 1256",fx:s=>s.pn=["\"Wait\" replies: 96","Customers told \"failed\": 32"]}
+]},
+
+{name:"Cancel and the report",
+intro:"Complaint 7: cancelling itself works, but the daily sales report counts cancelled orders as if they were sold.",
+init:()=>{const s=B("customer",9.36);P(s,"P-000093",9.36);D(s,1081,9.36,"P-000093");return s},
+fix:"The fix: the report counts confirmed orders only. Press \"After the fix\".",
+steps:[
+{a:"c",b:"s",l:"Cancel 1081",f:"main.py",t:"On 3 November a customer cancelled order 1081.",code:`11:15:20Z INFO orders cancelled order=1081`,ref:"data/service.log:506",fx:s=>s.owe=0},
+{a:"s",b:"p",l:"cancel_order",f:"provider_client.py",t:"The shop cancels the order at the provider, and the items go back to stock.",code:C.cancel,ref:"app/provider_client.py:54-59",fx:s=>s.pv[0].st="cancelled"},
+{a:"s",b:"p",l:"set_amount 0",f:"provider_client.py",t:"Then it asks for the money back. Note that the code never checks that both steps worked.",code:C.cancel,ref:"app/provider_client.py:58",fx:s=>{s.pv[0].amt=0;s.paid=0}},
+{a:"s",b:"d",l:"cancelled",f:"db.py",t:"The ledger writes: order cancelled.",code:C.mark,ref:"app/db.py:117-122",fx:s=>{s.db[0].st="cancelled";s.db[0].ch=0}},
+{a:"c",b:"s",l:"GET /reports/daily",f:"reports.py",t:"In the morning, Finance asks for the report for 3 November.",code:C.report,ref:"app/main.py:116-122",fx:s=>s.cust="Finance"},
+{a:"s",b:"d",l:"orders of the day",f:"db.py",t:"The shop takes every order of that day from the ledger and does not leave out the cancelled ones.",code:C.report,ref:"app/db.py:106-114"},
+{a:"s",b:"c",l:"74 orders",f:"reports.py",t:"The report says 74 orders and 1,509.62. The right answer is 71 orders and 1,450.16.",code:`all orders on 2026-11-03:        74   1509.62
+confirmed orders on 2026-11-03:  71   1450.16`,ref:"data/orders.db"}
+]},
+
+{name:"Two orders at the same moment",
+intro:"A problem nobody complained about: the same order arrived twice in the same second, maybe from two quick taps, and became two orders.",
+init:()=>B("cust-0051",7.60),
+fix:"The fix: the ledger refuses two rows for the same purchase. Press \"After the fix\".",
+steps:[
+{a:"c",b:"s",l:"POST /orders",n:2,f:"main.py",t:"Two identical orders from cust-0051 in the same second.",code:`10:02:21Z request customer=cust-0051 request_id=05504367 items=TEA-BLACK:2
+10:02:21Z request customer=cust-0051 request_id=05504367 items=TEA-BLACK:2`,ref:"data/service.log:2420-2421"},
+{a:"s",b:"d",l:"find_order",n:2,f:"orders.py",t:"Both check the ledger at the same moment, and both find nothing, because nobody has written yet.",code:C.find,ref:"app/orders.py:16-19"},
+{a:"s",b:"p",l:"create_order",n:2,f:"provider_client.py",t:"Both call the provider, and the money is taken twice.",code:`P-000402,...,cust-0051,TEA-BLACK:2,760,live
+P-000403,...,cust-0051,TEA-BLACK:2,760,live`,ref:"evidence/provider-export.csv:403-404",fx:s=>{P(s,"P-000402",7.6);P(s,"P-000403",7.6)}},
+{a:"s",b:"d",l:"save",n:2,f:"db.py",t:"And the ledger accepts both rows, because nothing stops duplicates.",code:C.table,ref:"app/db.py:19-28",fx:s=>{D(s,1357,7.6,"P-000402");D(s,1358,7.6,"P-000403")}}
+]}
+];
+
+const AF=[
+null,
+
+{intro:"After the fix: the same order 1209 and exactly the same timeout. The difference: the shop asks before trying again.",
+init:()=>B("cust-0015",27.59),
+fix:"The result: one order and one payment. The change is in two files: orders.py and provider_client.py.",
+steps:[
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"The customer places the same order.",code:C.create,ref:"app/main.py"},
+{a:"s",b:"d",l:"pending row",f:"db.py",t:"New: before calling the provider, the shop writes a pending row in its ledger: \"order in progress\". So the purchase is never lost, whatever happens.",code:F.pend,ref:SUG,fx:s=>D(s,1209,27.59,"—","pending")},
+{a:"s",b:"s",l:"",f:"provider_client.py",t:"New: the reference, the name we give the order at the provider, is now fixed for this purchase and stays the same on every attempt.",code:F.ref,ref:SUG,calc:["The reference","cust-0015:c3ce05ef"]},
+{a:"s",b:"p",l:"attempt 1",f:"provider_client.py",t:"The provider creates P-000236 and takes the money, just like what really happened.",code:F.ref,ref:SUG,fx:s=>P(s,"P-000236",27.59)},
+{a:"p",b:"s",l:"reply",bad:1,f:"provider_client.py",t:"The reply is cut off: timeout.",code:F.tmo,ref:SUG},
+{a:"s",b:"p",l:"Did you create it?",f:"provider_client.py",t:"New: instead of trying again right away, the shop asks with find_order: do you have an order with this name?",code:F.tmo,ref:SUG,need:1},
+{a:"p",b:"s",l:"Yes: P-000236",f:"provider_client.py",t:"The provider: yes, it exists. So there is no need for a new order.",code:F.tmo,ref:SUG},
+{a:"s",b:"d",l:"confirmed",f:"db.py",t:"The pending row becomes a confirmed order linked to P-000236. The amount paid is taken from the provider's own reply.",code:F.confirm,ref:SUG,fx:s=>{const o=dbo(s,1209);o.st="confirmed";o.pid="P-000236";o.ch=27.59}},
+{a:"s",b:"c",l:"Ordered 201",f:"main.py",t:"The customer paid once. Look at the customer box.",code:F.confirm,ref:SUG}
+]},
+
+{intro:"After the fix, the other case: what if the provider really did not create the order in any of the 3 attempts? This happens too: 30 of the 84 timeouts created nothing. This is an example case.",
+init:()=>B("cust-0027",52.39),
+fix:"The result: the \"failed\" message is now true, nobody paid anything. And pressing again finishes the same purchase, so the customer pays once.",
+steps:[
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"The customer orders.",code:C.create,ref:"app/main.py"},
+{a:"s",b:"d",l:"pending row",f:"db.py",t:"A pending row in the ledger.",code:F.pend,ref:SUG,fx:s=>D(s,1126,52.39,"—","pending")},
+{a:"s",b:"p",l:"attempt 1",f:"provider_client.py",t:"An attempt with the fixed name.",code:F.ref,ref:SUG},
+{a:"p",b:"s",l:"reply",bad:1,f:"provider_client.py",t:"Timeout.",code:F.tmo,ref:SUG},
+{a:"s",b:"p",l:"Did you create it?",f:"provider_client.py",t:"The shop asks: did you create the order?",code:F.tmo,ref:SUG,need:1},
+{a:"p",b:"s",l:"No (404)",f:"provider_client.py",t:"The provider: no, I did not create it and took no money.",code:F.tmo,ref:SUG},
+{a:"s",b:"p",l:"attempts 2 and 3",n:2,f:"provider_client.py",t:"We repeat up to 3 attempts, asking each time, and the answer is \"no\".",code:F.tmo,ref:SUG},
+{a:"s",b:"c",l:"Failed 503",f:"main.py",t:"Now we tell the customer \"failed\", and this time it is true: nothing was taken. The pending row stays in the ledger.",code:F.honest,ref:SUG,fx:s=>s.screen="On screen: we could not place your order"},
+{a:"c",b:"s",l:"POST /orders again",f:"main.py",t:"The customer presses again with the same purchase number.",code:C.create,ref:"app/main.py",fx:s=>s.screen=""},
+{a:"s",b:"d",l:"find_order",f:"orders.py",t:"The shop finds the pending row for the same purchase and finishes it, instead of starting a new one.",code:F.resume,ref:SUG},
+{a:"s",b:"p",l:"same name",f:"provider_client.py",t:"The same reference, and this time it works.",code:F.ref,ref:SUG,need:1,fx:s=>P(s,"P-000145",52.39)},
+{a:"s",b:"d",l:"confirmed",f:"db.py",t:"The row becomes a confirmed order.",code:F.confirm,ref:SUG,fx:s=>{const o=dbo(s,1126);o.st="confirmed";o.pid="P-000145";o.ch=52.39}},
+{a:"s",b:"c",l:"Ordered 201",f:"main.py",t:"One order, one payment.",code:F.confirm,ref:SUG}
+]},
+
+{intro:"After the fix: the same orders 1017 and 1267, with the maths done in Decimal, an exact way to handle money.",
+init:()=>B("cust-0020",24.84),
+fix:"The result: the amount in the ledger and at the provider match each other and the price list. The change is in pricing.py and provider_client.py.",
+steps:[
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"4 bags of coffee.",code:C.create,ref:"app/main.py"},
+{a:"s",b:"s",l:"",f:"pricing.py",t:"Discount on the price of one bag, then round, then multiply by the quantity.",code:F.dec,ref:SUG,calc:["The new way","7.30 × 0.85 = 6.205 → 6.21, and 6.21 × 4 = 24.84"]},
+{a:"s",b:"p",l:"create_order 2484",f:"provider_client.py",t:"The right amount reaches the provider.",code:F.cents,ref:SUG,fx:s=>{P(s,"P-000020",24.84);D(s,1017,24.84,"P-000020")}},
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"The second order: one kettle at 19.99.",code:C.create,ref:"app/main.py",fx:s=>{s.cust="cust-0156";s.owe=19.99;s.paid=0;s.db=[];s.pv=[]}},
+{a:"s",b:"p",l:"create_order 1999",f:"provider_client.py",t:"With Decimal, 19.99 becomes exactly 1999 cents.",code:F.cents,ref:SUG,calc:["Into cents","19.99 × 100 = exactly 1999"],fx:s=>{P(s,"P-000301",19.99);D(s,1267,19.99,"P-000301")}}
+]},
+
+{intro:"After the fix: the same order 1111, with 6 medium mugs.",
+init:()=>B("cust-0035",24.00),
+fix:"The result: the customer pays 24.00. With mixed sizes, such as 2 large and 1 small, the small one is free.",
+steps:[
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"6 medium mugs.",code:C.create,ref:"app/main.py"},
+{a:"s",b:"s",l:"",f:"pricing.py",t:"We sort the mug prices from cheapest, and count how many are free.",code:F.mug,ref:SUG,calc:["Free mugs","6 ÷ 3 = 2"]},
+{a:"s",b:"s",l:"",f:"pricing.py",t:"The discount is the price of the two cheapest mugs.",code:F.mug,ref:SUG,calc:["Price","36.00 − 12.00 = 24.00"]},
+{a:"s",b:"p",l:"create_order 2400",f:"provider_client.py",t:"The right amount reaches the provider.",code:F.cents,ref:SUG,fx:s=>{P(s,"P-000129",24);D(s,1111,24,"P-000129")}}
+]},
+
+{intro:"After the fix: the same refused order, but the shop asks for the held items back right away.",
+init:()=>{const s=B("cust-0092",0);s.pn=["Grinders free to sell: 2 (example)","Teapots free to sell: 0"];return s},
+fix:"The result: the first refusal is correct, there really is no teapot. And the next customer gets the grinder.",
+steps:[
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"2 grinders and 1 teapot.",code:C.create,ref:"app/main.py"},
+{a:"s",b:"p",l:"create_order",f:"provider_client.py",t:"The order reaches the provider.",code:F.ref,ref:SUG},
+{a:"p",b:"p",l:"",f:"provider_client.py",t:"The provider puts the grinders aside.",code:`GRINDER:2   reserved
+TEAPOT:1    not enough`,ref:"docs/provider-api.md:28",fx:s=>{s.holds=["cust-0092:… GRINDER:2"];s.pn=["Grinders free to sell: 0 (example)","Teapots free to sell: 0"]}},
+{a:"p",b:"s",l:"Refused: TEAPOT",f:"provider_client.py",t:"Then it refuses because of the teapot.",code:F.rel,ref:SUG},
+{a:"s",b:"p",l:"Give it back",f:"provider_client.py",t:"New: the shop tells the provider, with release: give back what you held for this order.",code:F.rel,ref:SUG,need:1,fx:s=>{s.holds=[];s.pn=["Grinders free to sell: 2 (example)","Teapots free to sell: 0"]}},
+{a:"s",b:"c",l:"Out of stock 409",f:"main.py",t:"The customer hears \"out of stock\". This time it is true, and nothing stays held.",code:F.rel,ref:SUG},
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"Customer cust-0137 orders one grinder.",code:C.create,ref:"app/main.py",fx:s=>{s.cust="cust-0137";s.owe=34.90}},
+{a:"s",b:"p",l:"create_order",f:"provider_client.py",t:"The grinder is free to sell now.",code:F.ref,ref:SUG,fx:s=>{P(s,"P-new",34.90);s.pn=["Grinders free to sell: 1 (example)","Teapots free to sell: 0"]}},
+{a:"s",b:"c",l:"Ordered 201",f:"main.py",t:"The customer got the grinder.",code:F.confirm,ref:SUG,fx:s=>D(s,"new",34.90,"P-new")}
+]},
+
+{intro:"After the fix: the same lunchtime on 4 November, and the same 30-second wait.",
+init:()=>{const s=B("cust-0024",0);s.pn=["Calls during the wait: 0"];return s},
+fix:"The result: zero calls during the wait instead of 96, and every customer knows when to try again. If the wait is 2 seconds or less, the shop just waits and then places the order as normal.",
+steps:[
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"12:10:04: an order from cust-0024.",code:C.create,ref:"app/main.py"},
+{a:"s",b:"p",l:"attempt 1",f:"provider_client.py",t:"The shop calls.",code:F.gate,ref:SUG},
+{a:"p",b:"s",l:"Wait 30 seconds",f:"provider_client.py",t:"The provider: wait 30 seconds.",code:F.rate,ref:SUG},
+{a:"s",b:"s",l:"",f:"provider_client.py",t:"New: 30 seconds is more than 2, so we do not wait and do not retry. We write in one place, for the whole shop: no calls until 12:10:34.",code:F.rate,ref:SUG,calc:["No calls until","12:10:04 + 30 = 12:10:34"],fx:s=>s.pn=["No calls until 12:10:34","Calls during the wait: 0"]},
+{a:"s",b:"c",l:"Try in 30 seconds",f:"main.py",t:"The customer hears right away: try again in 30 seconds. This is the header called Retry-After.",code:F.hdr,ref:SUG,fx:s=>s.screen="On screen: try again in 30 seconds"},
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"12:10:14: another customer, cust-0022.",code:C.create,ref:"app/main.py",fx:s=>{s.cust="cust-0022";s.screen=""}},
+{a:"s",b:"s",l:"",f:"provider_client.py",t:"The shop looks at the saved time: 20 seconds left. It does not call the provider at all.",code:F.gate,ref:SUG,calc:["Time left","12:10:34 − 12:10:14 = 20 seconds"]},
+{a:"s",b:"c",l:"Try in 20 seconds",f:"main.py",t:"An instant answer: try again in 20 seconds.",code:F.hdr,ref:SUG,fx:s=>s.screen="On screen: try again in 20 seconds"},
+{a:"c",b:"s",l:"POST /orders",f:"main.py",t:"12:10:40: the wait is over, and the customer tries again.",code:C.create,ref:"app/main.py",fx:s=>{s.owe=21.60;s.screen="";s.pn=["The wait is over","Calls during the wait: 0"]}},
+{a:"s",b:"p",l:"create_order",f:"provider_client.py",t:"Only now does the shop call.",code:F.gate,ref:SUG,need:1,fx:s=>P(s,"P-new",21.60)},
+{a:"s",b:"c",l:"Ordered 201",f:"main.py",t:"The customer got the order.",code:F.confirm,ref:SUG,fx:s=>D(s,"new",21.60,"P-new")}
+]},
+
+{intro:"After the fix: cancelling checks that each step worked, and the report counts confirmed orders only.",
+init:()=>{const s=B("customer",9.36);P(s,"P-000093",9.36);D(s,1081,9.36,"P-000093");return s},
+fix:"The result: 71 orders and 1,450.16. The number will change again after the repair fixes the old prices.",
+steps:[
+{a:"c",b:"s",l:"Cancel 1081",f:"main.py",t:"The customer cancels order 1081.",code:F.chk,ref:SUG,fx:s=>s.owe=0},
+{a:"s",b:"p",l:"cancel_order",f:"provider_client.py",t:"Cancel at the provider.",code:F.chk,ref:SUG,fx:s=>s.pv[0].st="cancelled"},
+{a:"p",b:"s",l:"done",f:"provider_client.py",t:"New: the shop checks the reply. If it failed, the ledger does not say \"cancelled\".",code:F.chk,ref:SUG},
+{a:"s",b:"p",l:"set_amount 0",f:"provider_client.py",t:"Refund the money, and check that reply too.",code:F.chk,ref:SUG,fx:s=>{s.pv[0].amt=0;s.paid=0}},
+{a:"s",b:"d",l:"cancelled",f:"db.py",t:"Only now does the ledger write: cancelled.",code:C.mark,ref:"app/db.py:117-122",fx:s=>{s.db[0].st="cancelled";s.db[0].ch=0}},
+{a:"c",b:"s",l:"GET /reports/daily",f:"reports.py",t:"Finance asks for the report for 3 November.",code:F.rep,ref:SUG,fx:s=>s.cust="Finance"},
+{a:"s",b:"d",l:"confirmed only",f:"db.py",t:"New: the shop takes confirmed orders only.",code:F.rep,ref:SUG},
+{a:"s",b:"c",l:"71 orders",f:"reports.py",t:"The report now shows what was really sold.",code:`confirmed orders on 2026-11-03:  71   1450.16`,ref:"data/orders.db"}
+]},
+
+{intro:"After the fix: the same two orders in the same second.",
+init:()=>B("cust-0051",7.60),
+fix:"The result: one order, one payment. Watch out: the README says the service must start on data/orders.db before it is repaired, and that file has duplicates, so creating the UNIQUE index at startup would fail there. Options: a lock inside orders.py, or create the UNIQUE index inside a try.",
+steps:[
+{a:"c",b:"s",l:"POST /orders",n:2,f:"main.py",t:"Two identical orders in the same second.",code:C.create,ref:"app/main.py"},
+{a:"s",b:"d",l:"pending row",n:2,f:"db.py",t:"New: both try to write a pending row. The ledger accepts only the first, because it refuses two rows for the same customer and purchase number.",code:F.uniq,ref:SUG,fx:s=>D(s,1357,7.60,"—","pending")},
+{a:"s",b:"s",l:"",f:"orders.py",t:"The second one learns the purchase already exists, so it waits for the first and does not call the provider.",code:F.second,ref:SUG},
+{a:"s",b:"p",l:"create_order",f:"provider_client.py",t:"Only one call to the provider.",code:F.ref,ref:SUG,fx:s=>P(s,"P-000402",7.60)},
+{a:"s",b:"d",l:"confirmed",f:"db.py",t:"The row becomes confirmed.",code:F.confirm,ref:SUG,fx:s=>{const o=dbo(s,1357);o.st="confirmed";o.pid="P-000402";o.ch=7.60}},
+{a:"s",b:"c",l:"201 and 200",n:2,f:"main.py",t:"The first gets 201, the second gets the same order with 200.",code:F.second,ref:SUG}
+]}
+];
+
+const REPAIR={
+intro:"The new code stops the problems from now on, but last week's orders are still wrong. repair.py fixes them. Real examples here: 1209, 1111, 1357, 1358, 1017, and one stuck hold.",
+init:()=>{const s=B("several customers (examples)",84.03);
+  P(s,"P-000236",27.59);P(s,"P-000237",27.59);P(s,"P-000129",30);P(s,"P-000402",7.6);P(s,"P-000403",7.6);P(s,"P-000020",24.82);
+  orphan(s,"P-000236");
+  D(s,1209,27.59,"P-000237");D(s,1111,30,"P-000129");D(s,1357,7.6,"P-000402");D(s,1358,7.6,"P-000403");D(s,1017,24.82,"P-000020");
+  s.holds=["a16c… GRINDER:2"];return s},
+fix:"Decisions recorded in NOTES.md: do we charge customers who paid too little? What do we do with credits above 25? And we cancel the orders a timeout created when the customer was told the order failed.",
+steps:[
+{a:"s",b:"s",l:"",f:"repair.py",t:"The repair knows no order numbers in advance. It reads the state as it is, because it will run on another week with other orders.",code:F.repair,ref:SUG},
+{a:"s",b:"p",l:"read all orders",f:"repair.py",t:"It reads every provider order and every hold.",code:F.repair,ref:SUG},
+{a:"s",b:"d",l:"read the ledger",f:"repair.py",t:"And it reads the whole ledger.",code:F.repair,ref:SUG},
+{a:"s",b:"p",l:"cancel orphan",f:"repair.py",t:"First: every provider order that is not in the ledger is cancelled and refunded. Here that is P-000236; in all the data there are 54.",code:F.orph,ref:SUG,fx:s=>{const o=pv(s,"P-000236");o.st="cancelled";o.amt=0;o.orphan=false;pay(s,-27.59)}},
+{a:"s",b:"p",l:"cancel duplicate",f:"repair.py",t:"Second: the same purchase recorded twice? Keep the first, cancel the second, and refund it. Here that is 1358; in the data there are 3 cases.",code:F.dup,ref:SUG,fx:s=>{const o=pv(s,"P-000403");o.st="cancelled";o.amt=0;pay(s,-7.6);const d=dbo(s,1358);d.st="cancelled";d.ch=0}},
+{a:"s",b:"p",l:"release hold",f:"repair.py",t:"Third: every stuck hold goes back on sale. In the data there are 22.",code:F.hold,ref:SUG,need:1,fx:s=>s.holds=[]},
+{a:"s",b:"s",l:"",f:"repair.py",t:"Fourth: work out the price of every order again with the new code.",code:F.reprice,ref:SUG,calc:["Examples","1111: 30.00 → 24.00, 1017: 24.82 → 24.84"]},
+{a:"s",b:"p",l:"refund 6.00",f:"repair.py",t:"Order 1111 paid too much, so we lower the amount at the provider with set_amount, which refunds the difference right away.",code:F.reprice,ref:SUG,fx:s=>{pv(s,"P-000129").amt=24;pay(s,-6);const d=dbo(s,1111);d.tot=24;d.ch=24}},
+{a:"s",b:"d",l:"fix 1017",f:"repair.py",t:"Order 1017 paid 2 cents too little. This is a decision. The suggestion: do not charge a customer a week later; only correct the total.",code:F.reprice,ref:SUG,fx:s=>{dbo(s,1017).tot=24.84}},
+{a:"s",b:"s",l:"",f:"repair.py",t:"Fifth: a final check. If anything is still wrong, the script stops and says what the problem is.",code:F.check,ref:SUG},
+{a:"s",b:"p",l:"second run",f:"repair.py",t:"If it runs a second time it finds nothing to fix, because it reads the current state each time. So running it twice is safe, and the README requires this.",code:F.repair,ref:"README.md:168"}
+]
+};
+
+const TABS=SC.map((s,k)=>({name:s.name,b:s,a:AF[k]})).concat([{name:"repair.py",b:null,a:REPAIR}]);
+
+let si=0,i=-1,busy=false,playing=false,mode="b";
+const stage=$("stage");
+const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
+const esc=t=>String(t).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const cur=()=>TABS[si][mode];
+
+const stateAt=k=>{const sc=cur(),s=sc.init();for(let j=0;j<=k;j++){const f=sc.steps[j].fx;if(f)f(s)}return s};
+
+const render=(s,st)=>{
+  const over=s.paid-s.owe;
+  let note="";
+  if(over>0.004)note=`<div class="tag bad">Paid ${m(over)} too much</div>`;
+  else if(over<-0.004&&s.paid>0)note=`<div class="tag">Paid ${m(-over)} too little</div>`;
+  else if(s.paid>0)note=`<div class="tag good">Paid the right amount</div>`;
+  $("v-c").innerHTML=`<div class="who mono">${esc(s.cust)}</div>
+  <div class="big${over>0.004?" bad":""}">${m(s.paid)}</div><div class="cap">actually paid</div>
+  <div class="mid">${m(s.owe)}</div><div class="cap">should have paid</div>${note}
+  ${s.screen?`<div class="screen">${esc(s.screen)}</div>`:""}`;
+  $("v-s").innerHTML=`<div class="cap">File running now</div><div class="now mono">${st?esc(st.f):"—"}</div>
+  <div class="chips">${FILES.map(f=>`<span class="chip${st&&st.f===f?" on":""}">${f}</span>`).join("")}</div>`;
+  $("v-p").innerHTML=`<div class="cap">Orders it charged for</div><div class="rows">${s.pv.length?s.pv.map(o=>`<div class="row${o.orphan?" bad":""}${o.st==="cancelled"?" off":""}"><span class="mono">${o.id}</span> <b class="mono">${m(o.amt)}</b> ${o.st==="cancelled"?"cancelled, refunded":o.orphan?"orphan":"live"}</div>`).join(""):'<div class="empty">Nothing yet</div>'}</div>
+  ${s.holds.length?`<div class="cap">Stuck held items</div><div class="rows">${s.holds.map(h=>`<div class="row bad mono">${esc(h)}</div>`).join("")}</div>`:""}
+  ${s.pn.length?`<div class="rows">${s.pn.map(t=>`<div class="pn">${esc(t)}</div>`).join("")}</div>`:""}`;
+  $("v-d").innerHTML=`<div class="rows">${s.db.length?s.db.map(o=>`<div class="row${o.st==="cancelled"?" off":""}${o.st==="pending"?" pend":""}">Order <b class="mono">#${o.id}</b> · ${o.st} · <span class="mono">${m(o.tot)}</span> · with <span class="mono">${o.pid}</span></div>`).join(""):'<div class="empty">Nothing in the ledger for this order</div>'}</div>`;
+  ["c","s","p","d"].forEach(n=>$("n-"+n).classList.toggle("on",!!st&&(st.a===n||st.b===n)));
+};
+
+const narrate=()=>{
+  const sc=cur(),n=sc.steps.length,st=i>=0?sc.steps[i]:null;
+  $("stp").textContent=(mode==="a"?"After the fix · ":"Before the fix · ")+(st?`Step ${i+1} of ${n}`:"Start");
+  $("cnt").textContent=`${i+1} / ${n}`;
+  $("txt").textContent=st?st.t:sc.intro;
+  $("code").textContent=st?st.code:"Press \"Next\" to begin.";
+  $("ref").textContent=st?st.ref:"";
+  $("calc").innerHTML=st&&st.calc?`<div class="calc">${esc(st.calc[0])}: <span class="mono">${esc(st.calc[1])}</span></div>`:"";
+  $("need").innerHTML=st&&st.need?`<div class="need">This step assumes a provider behaviour that must be confirmed with an experiment in try_provider.py.</div>`:"";
+  $("fix").innerHTML=i===n-1&&sc.fix?`<div class="fix${mode==="a"?" ok":""}">${esc(sc.fix)}</div>`:"";
+  $("b-prev").disabled=i<0;$("b-next").disabled=i>=n-1;
+};
+
+const center=n=>{const r=$("n-"+n).getBoundingClientRect(),q=stage.getBoundingClientRect();return{x:r.left-q.left+r.width/2,y:r.top-q.top+Math.min(r.height/2,80)}};
+
+const fly=st=>new Promise(res=>{
+  if(st.a===st.b||reduce){setTimeout(res,reduce?0:500);return}
+  const A=center(st.a),Z=center(st.b),cnt=st.n||1,dur=1400;let done=0;
+  for(let j=0;j<cnt;j++){
+    const el=document.createElement("div");el.className="pk"+(st.bad?" bad":"");el.textContent=st.l;stage.append(el);
+    const w=el.offsetWidth,h=el.offsetHeight,off=(j-(cnt-1)/2)*38,f=st.bad?0.55:1;
+    const tx=A.x+(Z.x-A.x)*f,ty=A.y+(Z.y-A.y)*f;
+    el.animate([{transform:`translate(${A.x-w/2}px,${A.y-h/2+off}px)`},{transform:`translate(${tx-w/2}px,${ty-h/2+off}px)`}],{duration:dur,delay:j*150,easing:"ease-in-out",fill:"forwards"}).finished.then(()=>{
+      if(st.bad){el.textContent="Cut off: timeout";el.classList.add("x");setTimeout(()=>el.remove(),900)}else el.remove();
+      done++;if(done===cnt)setTimeout(res,st.bad?900:0);
+    });
+  }
+});
+
+const modeUI=()=>{
+  const t=TABS[si];
+  $("m-b").disabled=!t.b;$("m-a").disabled=!t.a;
+  $("m-b").setAttribute("aria-pressed",String(mode==="b"));$("m-a").setAttribute("aria-pressed",String(mode==="a"));
+  stage.classList.toggle("after",mode==="a");
+};
+const show=()=>{render(stateAt(i),i>=0?cur().steps[i]:null);narrate();modeUI()};
+const forward=async()=>{
+  const steps=cur().steps;if(busy||i>=steps.length-1)return;
+  busy=true;const st=steps[i+1];
+  render(stateAt(i),st);await fly(st);
+  i++;render(stateAt(i),st);narrate();busy=false;
+};
+const back=()=>{if(busy||i<0)return;i--;show()};
+const pause=t=>new Promise(r=>setTimeout(r,t));
+const halt=()=>{playing=false;$("b-play").textContent="Autoplay";$("b-play").setAttribute("aria-pressed","false")};
+const autoplay=async()=>{
+  if(playing){halt();return}
+  playing=true;$("b-play").textContent="Pause";$("b-play").setAttribute("aria-pressed","true");
+  while(playing&&i<cur().steps.length-1){await forward();if(playing)await pause(4500)}
+  halt();
+};
+const setMode=md=>{if(busy||!TABS[si][md])return;halt();mode=md;i=-1;show()};
+const drawTabs=()=>{$("tabs").innerHTML=TABS.map((s,k)=>`<button data-k="${k}" aria-pressed="${k===si}">${esc(s.name)}</button>`).join("")};
+
+$("tabs").addEventListener("click",e=>{const b=e.target.closest("button");if(!b||busy)return;halt();si=+b.dataset.k;if(!TABS[si][mode])mode=TABS[si].b?"b":"a";i=-1;drawTabs();show()});
+$("m-b").addEventListener("click",()=>setMode("b"));
+$("m-a").addEventListener("click",()=>setMode("a"));
+$("b-next").addEventListener("click",()=>{halt();forward()});
+$("b-prev").addEventListener("click",()=>{halt();back()});
+$("b-reset").addEventListener("click",()=>{halt();i=-1;show()});
+$("b-play").addEventListener("click",autoplay);
+document.addEventListener("keydown",e=>{if(e.key==="ArrowRight"){halt();forward()}if(e.key==="ArrowLeft"){halt();back()}});
+drawTabs();show();
+if(window.__T){for(si=0;si<TABS.length;si++)for(const md of ["b","a"]){if(!TABS[si][md])continue;mode=md;for(i=-1;i<cur().steps.length;i++)show()}si=0;mode="b";i=-1;show();console.log("self-test: every step of",TABS.length,"stories rendered")}
+})();
+</script>
+</body>
+</html>
