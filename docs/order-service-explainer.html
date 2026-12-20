@@ -260,6 +260,30 @@ if billed &gt; correct:
 if to_cents(order[&quot;charged&quot;]) != billed:
     set_charged(order[&quot;order_id&quot;], to_money(billed))   # charged = what was really billed</pre>
 </details></div>
+<div class="chg">
+<h3>7. Cancel only when the provider really cancelled</h3>
+<p class="meta">No complaint: a risk found in the code.</p>
+<p class="meta" dir="ltr">S8 · commit 9f21ae0 (and 49a761f) · app/orders.py, app/provider_client.py, app/main.py</p>
+<p><b>The problem:</b> Cancelling ignored the provider&#x27;s replies. If the provider failed, our order still said cancelled with charged 0, while the customer was still billed.</p>
+<p><b>What changed:</b> The cancel now counts as done only when the provider cancelled the order (200, or 409 already cancelled) and set its amount to 0. Otherwise the API answers 503, our order stays confirmed, and cancelling again later finishes the job. All provider calls go through safe_call, which respects the 429 wait and retries timeouts.</p>
+<details><summary>Show the code, before and after</summary>
+<p class="lbl b">Before</p><pre>def cancel_and_refund(provider_order_id):
+    reply = provider.cancel_order(provider_order_id)     # reply only logged
+    reply = provider.set_amount(provider_order_id, 0)    # reply only logged
+# orders.cancel_order then marks ours cancelled, charged = 0, whatever happened</pre>
+<p class="lbl a">After</p><pre>def cancel_and_refund(provider_order_id, ...):
+    reply = safe_call(provider.cancel_order, provider_order_id)   # waits on 429, retries timeouts
+    if reply.status not in (200, 409):          # 409 = already cancelled: fine
+        raise ProviderUnavailable(...)
+    set_amount(provider_order_id, 0)            # must answer 200, or it raises
+
+# orders.cancel_order
+try:
+    provider_client.cancel_and_refund(order[&quot;provider_order_id&quot;])
+except ProviderUnavailable:
+    raise                                       # -&gt; 503; our order stays confirmed</pre>
+</details></div>
+<div class="chg" id="chg-plan"><h3>Where the final code differs from the first plan</h3><ul><li>Three timeouts in a row answer 503, not 201, because the README and the original test expect 503. Any order a timeout created is cancelled and refunded, and the purchase gets a new reference so the customer can try again.</li><li>The safe provider calls (safe_call, a cancel that checks both replies) were built with the repair, because the repair needed them.</li><li>On Windows the sandbox sometimes cannot save its state file (PermissionError). It is treated like a timeout; this also proved that a second repair run finishes the job.</li><li>A 50 ms margin is added to every 429 wait, because time.sleep on Windows can wake a few ms early, and one early call restarts the provider&#x27;s wait.</li><li>Result: 61 tests pass (27 at the start). The repair was run twice on the real data: the first run matched every expected count, the second changed nothing. Everything is explained in NOTES.md.</li></ul></div>
 </div></div>
 <script>
 (()=>{
