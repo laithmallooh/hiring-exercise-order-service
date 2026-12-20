@@ -65,6 +65,9 @@ def create_order(request: OrderRequest, response: Response):
     except orders.OutOfStock as refused:
         log.info("api", "response", status=409, customer=request.customer_id, request_id=request.request_id)
         raise HTTPException(status_code=409, detail="Out of stock: " + str(refused))
+    except orders.DifferentCart:
+        log.info("api", "response", status=409, customer=request.customer_id, request_id=request.request_id)
+        raise HTTPException(status_code=409, detail="This request_id was already used with a different cart")
     except orders.ProviderUnavailable:
         log.info("api", "response", status=503, customer=request.customer_id, request_id=request.request_id)
         raise HTTPException(status_code=503, detail="Could not reach the fulfilment provider")

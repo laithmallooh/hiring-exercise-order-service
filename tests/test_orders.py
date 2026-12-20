@@ -84,3 +84,95 @@ def test_cancelling_twice_is_fine(client):
     order = place(client, {"GRINDER": 1}).json()
     client.post("/orders/%d/cancel" % order["order_id"])
     assert client.post("/orders/%d/cancel" % order["order_id"]).status_code == 200
+
+
+# --- One purchase is one order, whatever happens on the way (S1, S6) ------------------
+
+def live_orders(customer_id="cust-1"):
+    return [o for o in provider.list_orders(customer_id).body["orders"] if o["status"] == "live"]
+
+
+def test_a_timeout_that_created_the_order_is_not_billed_twice(client):
+    # Complaint 1: the sandbox's timeout still creates the order. The retry sends
+    # the same reference, gets 409 duplicate_reference and keeps that one order.
+    provider.set_plan(["timeout", "ok"])
+    response = place(client, {"KETTLE": 1, "TEA-BLACK": 2})
+    assert response.status_code == 201
+    [at_provider] = live_orders()
+    assert at_provider["id"] == response.json()["provider_order_id"]
+    assert response.json()["charged"] == at_provider["amount_cents"] / 100 == 27.59
+    references = {reference for reference, _ in provider.calls()}
+    assert len(references) == 1
+
+
+def test_three_timeouts_answer_503_and_leave_nothing_billed(client):
+    # Complaint 2: we said "failed" but the customer was billed. Now the order the
+    # timed-out call made is cancelled and refunded, and its stock goes back.
+    provider.set_plan(["timeout", "timeout", "timeout"])
+    assert place(client, {"GRINDER": 1}).status_code == 503
+    assert live_orders() == []
+    assert all(o["amount_cents"] == 0 for o in provider.list_orders("cust-1").body["orders"])
+    assert provider.stock("GRINDER") == 1000
+
+
+def test_after_a_503_the_customer_can_press_buy_again(client):
+    provider.set_plan(["timeout", "timeout", "timeout"])
+    assert place(client, {"KETTLE": 2}).status_code == 503
+    response = place(client, {"KETTLE": 2})
+    assert response.status_code == 201
+    assert [o["id"] for o in live_orders()] == [response.json()["provider_order_id"]]
+
+
+def test_a_timeout_that_created_nothing(client, monkeypatch):
+    # Some timeouts really did nothing (30 of 84 that week): the retry creates the order.
+    real_create = provider.create_order
+    calls = []
+
+    def first_call_lost(*args, **kwargs):
+        calls.append(args[0])
+        if len(calls) == 1:
+            raise provider.ProviderTimeout()
+        return real_create(*args, **kwargs)
+
+    monkeypatch.setattr(provider, "create_order", first_call_lost)
+    assert place(client, {"KETTLE": 1}).status_code == 201
+    assert len(live_orders()) == 1
+    assert calls[0] == calls[1]  # the same reference both times
+
+
+def test_the_same_request_id_with_another_cart_is_refused(client):
+    place(client, {"KETTLE": 1})
+    response = place(client, {"KETTLE": 2})
+    assert response.status_code == 409
+    assert len(live_orders()) == 1
+
+
+def test_the_same_cart_listed_another_way_is_the_same_purchase(client):
+    place(client, {"TEA-BLACK": 3})
+    response = client.post("/orders", json={"customer_id": "cust-1", "request_id": "req-1", "items": [
+        {"sku": "TEA-BLACK", "quantity": 1}, {"sku": "TEA-BLACK", "quantity": 2}]})
+    assert response.status_code == 200
+
+
+def test_two_identical_requests_at_the_same_moment(client):
+    # 1022/1023, 1277/1278, 1357/1358 that week: two orders and two charges.
+    import threading
+
+    from app import orders
+
+    provider.set_plan(["slow", "slow"])  # the provider takes 0.3 s, so the two overlap
+    results = []
+
+    def buy():
+        order, created = orders.create_order("cust-1", "req-1", [{"sku": "KETTLE", "quantity": 1}])
+        results.append((order["order_id"], created))
+
+    threads = [threading.Thread(target=buy) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert sorted(created for _, created in results) == [False, True]  # one 201, one 200
+    assert results[0][0] == results[1][0]
+    assert len(live_orders()) == 1

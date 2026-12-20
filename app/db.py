@@ -1,6 +1,7 @@
 """Stores orders and customer credit in a SQLite file (see config.orders_db)."""
 
 import sqlite3
+import uuid
 
 from app import clock, config
 
@@ -40,6 +41,19 @@ def init():
             note        TEXT NOT NULL,
             created_at  TEXT NOT NULL
         );
+        -- One row per purchase (customer + request_id), written BEFORE we call the
+        -- provider. It keeps the one reference we use at the provider for every
+        -- attempt, so a retry can never create a second order.
+        CREATE TABLE IF NOT EXISTS purchases (
+            customer_id TEXT NOT NULL,
+            request_id  TEXT NOT NULL,
+            cart        TEXT NOT NULL,      -- e.g. KETTLE:1,TEA-BLACK:2
+            reference   TEXT NOT NULL,      -- our reference at the provider
+            created_at  TEXT NOT NULL,
+            PRIMARY KEY (customer_id, request_id)
+        );
+        -- A provider order belongs to at most one order of ours.
+        CREATE UNIQUE INDEX IF NOT EXISTS orders_provider_order ON orders (provider_order_id);
         """
     )
     # Order numbers start at 1001.
@@ -52,13 +66,46 @@ def init():
 
 # --- Orders ----------------------------------------------------------------------
 
-def save_order(customer_id, request_id, provider_order_id, lines, total):
-    """Insert a confirmed order with its lines and return its id."""
+def start_purchase(customer_id, request_id, cart):
+    """The purchase row for this customer and request_id, made now if it is new.
+
+    INSERT OR IGNORE + the primary key make this safe when two requests race.
+    """
+    connection = connect()
+    connection.execute(
+        "INSERT OR IGNORE INTO purchases (customer_id, request_id, cart, reference, created_at)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (customer_id, request_id, cart, uuid.uuid4().hex, clock.timestamp()),
+    )
+    connection.commit()
+    row = connection.execute(
+        "SELECT * FROM purchases WHERE customer_id = ? AND request_id = ?", (customer_id, request_id)
+    ).fetchone()
+    connection.close()
+    return dict(row)
+
+
+def new_reference(customer_id, request_id):
+    """Give a purchase a fresh reference, after the old one ended without an order."""
+    connection = connect()
+    connection.execute(
+        "UPDATE purchases SET reference = ? WHERE customer_id = ? AND request_id = ?",
+        (uuid.uuid4().hex, customer_id, request_id),
+    )
+    connection.commit()
+    connection.close()
+
+
+def save_order(customer_id, request_id, provider_order_id, lines, total, charged):
+    """Insert a confirmed order with its lines and return its id.
+
+    total is what the order costs; charged is what the provider really billed.
+    """
     connection = connect()
     cursor = connection.execute(
         "INSERT INTO orders (customer_id, request_id, status, provider_order_id, total, charged, created_at)"
         " VALUES (?, ?, 'confirmed', ?, ?, ?, ?)",
-        (customer_id, request_id, provider_order_id, total, total, clock.timestamp()),
+        (customer_id, request_id, provider_order_id, total, charged, clock.timestamp()),
     )
     order_id = cursor.lastrowid
     for line in lines:

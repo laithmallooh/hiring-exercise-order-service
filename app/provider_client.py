@@ -5,7 +5,6 @@ amount we send. docs/provider-api.md describes its API.
 """
 
 import time
-import uuid
 
 import provider
 from app import config, log, pricing
@@ -19,13 +18,18 @@ class ProviderUnavailable(Exception):
     pass
 
 
-def place_order(customer_id, priced):
-    """Ask the provider to create the order, trying again if it fails. Returns the provider's order."""
+def place_order(customer_id, reference, priced):
+    """Ask the provider to create the order, trying again if it fails. Returns the provider's order.
+
+    Every attempt uses the SAME reference. A call that timed out may still have
+    created the order (the docs are wrong about this); sending the reference
+    again then answers 409 duplicate_reference with that order, so we can never
+    create a second order or bill the customer twice.
+    """
     items = [{"sku": line["sku"], "quantity": line["quantity"]} for line in priced["lines"]]
     amount_cents = pricing.to_cents(priced["total"])  # not int(total * 100): 19.99 * 100 is 1998.99...
 
     for attempt in range(1, config.MAX_ATTEMPTS + 1):
-        reference = uuid.uuid4().hex
         log.info("provider", "create_order", attempt=attempt, reference=reference,
                  customer=customer_id, amount_cents=amount_cents)
         try:
@@ -39,6 +43,13 @@ def place_order(customer_id, priced):
         if reply.status == 200:
             log.info("provider", "reply", status=200, provider_order=reply.body["order"]["id"])
             return reply.body["order"]
+        if reply.status == 409 and reply.body.get("error") == "duplicate_reference":
+            order = reply.body["order"]
+            log.info("provider", "reply", status=409, error="duplicate_reference",
+                     provider_order=order["id"], provider_status=order["status"])
+            if order["status"] == "live":
+                return order  # an earlier attempt (one that timed out) created it
+            break  # this reference's order was cancelled: give up, the next try gets a new reference
         if reply.status == 422:
             log.info("provider", "reply", status=422, error=reply.body["error"], sku=reply.body.get("sku"))
             raise OutOfStock(reply.body.get("sku"))
@@ -48,7 +59,18 @@ def place_order(customer_id, priced):
             log.warn("provider", "reply", status=reply.status)
         time.sleep(config.RETRY_PAUSE)
 
+    undo_if_created(reference)
     raise ProviderUnavailable()
+
+
+def undo_if_created(reference):
+    """We are about to tell the customer the order failed. A call that timed out may
+    still have created it, so look it up and, if it is there, cancel and refund it:
+    nobody pays for an order they were told failed."""
+    reply = provider.find_order(reference)
+    if reply.status == 200 and reply.body["order"]["status"] == "live":
+        log.warn("provider", "undo_timed_out_order", reference=reference, provider_order=reply.body["order"]["id"])
+        cancel_and_refund(reply.body["order"]["id"])
 
 
 def cancel_and_refund(provider_order_id):
