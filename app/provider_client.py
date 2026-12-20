@@ -12,6 +12,13 @@ import provider
 from app import config, log, pricing
 
 
+# The call may or may not have happened at the provider. A timeout is one; the
+# other is the sandbox failing to save its state file because Windows briefly
+# locked it (seen while testing). Both are handled the same: ask again, with the
+# same reference, which can never create a second order.
+OUTCOME_UNKNOWN = (provider.ProviderTimeout, PermissionError)
+
+
 class OutOfStock(Exception):
     pass
 
@@ -55,10 +62,13 @@ def seconds_to_wait():
         return _wait_until - time.monotonic()
 
 
-def wait_for_provider():
-    """Call before every create_order. A short wait we sit out; a long one we refuse."""
+def wait_for_provider(longest_wait=config.LONGEST_WAIT):
+    """Call before every provider call. A short wait we sit out; a longer one we refuse.
+
+    The repair, which nobody is waiting for, passes longest_wait=math.inf.
+    """
     remaining = seconds_to_wait()
-    if remaining > config.LONGEST_WAIT:
+    if remaining > longest_wait:
         raise ProviderBusy(remaining)
     if remaining > 0:
         log.info("provider", "waiting", seconds=round(remaining, 2))
@@ -108,7 +118,7 @@ def create_with_retries(customer_id, reference, items, amount_cents):
         try:
             reply = provider.create_order(reference, customer_id, items, amount_cents,
                                           timeout=config.PROVIDER_TIMEOUT)
-        except provider.ProviderTimeout:
+        except OUTCOME_UNKNOWN:
             log.warn("provider", "timeout", reference=reference)
             time.sleep(config.RETRY_PAUSE)
             continue
@@ -127,7 +137,7 @@ def create_with_retries(customer_id, reference, items, amount_cents):
             log.info("provider", "reply", status=422, error="insufficient_stock", sku=reply.body.get("sku"))
             # The provider keeps holding the lines it reserved before the missing one
             # (the docs say it reserves nothing). Give that stock back.
-            released = provider.release(reference)
+            released = safe_call(provider.release, reference)
             log.info("provider", "release", reference=reference, status=released.status,
                      released=released.body.get("released"))
             raise OutOfStock(reply.body.get("sku"))
@@ -150,18 +160,52 @@ def undo_if_created(reference):
     """We are about to tell the customer the order failed. A call that timed out may
     still have created it, so look it up and, if it is there, cancel and refund it:
     nobody pays for an order they were told failed."""
-    reply = provider.find_order(reference)
+    reply = safe_call(provider.find_order, reference)
     if reply.status == 200 and reply.body["order"]["status"] == "live":
         log.warn("provider", "undo_timed_out_order", reference=reference, provider_order=reply.body["order"]["id"])
         cancel_and_refund(reply.body["order"]["id"])
 
 
-def cancel_and_refund(provider_order_id):
-    """Cancel an order at the provider (the stock goes back) and give the customer their money back."""
-    reply = provider.cancel_order(provider_order_id)
+def cancel_and_refund(provider_order_id, longest_wait=config.LONGEST_WAIT):
+    """Cancel an order at the provider (the stock goes back) and give the customer their money back.
+
+    Done only when the order is cancelled (200, or 409 already_cancelled) AND its
+    amount is 0. Otherwise raises ProviderUnavailable. Safe to call again.
+    """
+    reply = safe_call(provider.cancel_order, provider_order_id, longest_wait=longest_wait)
     log.info("provider", "cancel_order", provider_order=provider_order_id, status=reply.status)
-    reply = provider.set_amount(provider_order_id, 0)
-    log.info("provider", "set_amount", provider_order=provider_order_id, amount_cents=0, status=reply.status)
+    if reply.status not in (200, 409):
+        raise ProviderUnavailable("cancel_order %s answered %s" % (provider_order_id, reply.status))
+    set_amount(provider_order_id, 0, longest_wait=longest_wait)
+
+
+def set_amount(provider_order_id, amount_cents, longest_wait=config.LONGEST_WAIT):
+    """Change what the customer is billed for an order: lower pays back the difference."""
+    reply = safe_call(provider.set_amount, provider_order_id, amount_cents, longest_wait=longest_wait)
+    log.info("provider", "set_amount", provider_order=provider_order_id, amount_cents=amount_cents, status=reply.status)
+    if reply.status != 200:
+        raise ProviderUnavailable("set_amount %s answered %s" % (provider_order_id, reply.status))
+    return reply.body["order"]
+
+
+def safe_call(call, *args, longest_wait=config.LONGEST_WAIT):
+    """Call the provider for something that is safe to repeat (find_order, cancel_order,
+    set_amount, release, list_orders...): respect its wait, and try again after a
+    timeout or a 429. Returns the reply."""
+    for _ in range(config.MAX_ATTEMPTS):
+        wait_for_provider(longest_wait)
+        try:
+            reply = call(*args)
+        except OUTCOME_UNKNOWN:
+            log.warn("provider", "timeout", call=call.__name__)
+            time.sleep(config.RETRY_PAUSE)
+            continue
+        if reply.status == 429:
+            log.warn("provider", "reply", call=call.__name__, status=429, retry_after=reply.retry_after)
+            provider_asked_us_to_wait(reply.retry_after or config.RETRY_PAUSE)
+            continue
+        return reply
+    raise ProviderUnavailable("%s did not answer" % call.__name__)
 
 
 def stock_levels(skus):
