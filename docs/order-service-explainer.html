@@ -132,7 +132,7 @@ pre{margin:8px 0 0;padding:12px;border-radius:10px;background:var(--bg);border:1
 
 <div class="band"><div class="wrap" id="changes">
 <h2>The code changes, in the order we made them</h2>
-<p>Each step is one commit on GitHub. The repair of the old data (app/repair.py) is still in progress.</p>
+<p>Each step is one commit on GitHub. The last step repairs the data that was already wrong.</p>
 <div class="chg">
 <h3>1. Prices in whole cents, and the daily report</h3>
 <p class="meta">Complaints 3, 4 and 7.</p>
@@ -233,6 +233,32 @@ balance = ... SUM(amount) FROM credits WHERE customer_id = ?
 if to_cents(balance) + to_cents(amount) &gt; CREDIT_LIMIT_CENTS:
     connection.execute(&quot;ROLLBACK&quot;)
     raise CreditLimit()                      # -&gt; 409</pre>
+</details></div>
+<div class="chg" id="chg-repair">
+<h3>6. Repair the data that is already wrong</h3>
+<p class="meta">Puts right every order from that week, not only the ones in the complaints.</p>
+<p class="meta" dir="ltr">repair · commit 49a761f · app/repair.py, tests/test_repair.py</p>
+<p><b>The problem:</b> The fixes above stop new mistakes, but the database and the provider still held the old ones: orders billed twice or four times, orders created by a timeout, stock held for no order, wrong prices, and two customers above the credit limit.</p>
+<p><b>What changed:</b> app/repair.py compares our database with the provider&#x27;s orders as they are now, and fixes only what is still wrong, in six steps: cancel duplicate purchases (the oldest stays); cancel and refund provider orders that belong to no confirmed order of ours; cancel our orders whose provider order was cancelled; release held stock; reprice every order, giving back anything billed above the correct price (we do not take extra money from anyone billed a few cents less); bring credit above 25.00 down to 25.00. Then it checks every rule and stops with an error if anything is still wrong. It never uses order numbers, so it works on the second week of data and is safe to run twice.</p>
+<details><summary>Show the code, before and after</summary>
+<p class="lbl b">Before</p><pre>def main():
+    print(&quot;Nothing is repaired yet.&quot;)</pre>
+<p class="lbl a">After</p><pre>def main():
+    db.init()   # adds the purchases table and the unique index to an old database
+    for step in (cancel_duplicate_purchases,           # 1. one purchase, one order
+                 cancel_provider_orders_without_ours,  # 2. orphan provider orders: cancel + refund
+                 cancel_ours_without_provider_order,   # 3. ours confirmed, theirs cancelled
+                 release_dead_holds,                   # 4. stock held for no order
+                 reprice,                              # 5. correct prices; refund overbilling
+                 cap_credit):                          # 6. credit above 25.00 -&gt; 25.00
+        step(done)
+    still_wrong = problems()                           # 7. check every rule; exit 1 if not
+
+# step 5: never bill more than the order costs
+if billed &gt; correct:
+    set_billed(provider_order[&quot;id&quot;], correct)    # the difference goes back
+if to_cents(order[&quot;charged&quot;]) != billed:
+    set_charged(order[&quot;order_id&quot;], to_money(billed))   # charged = what was really billed</pre>
 </details></div>
 </div></div>
 <script>
