@@ -8,7 +8,7 @@ import time
 import uuid
 
 import provider
-from app import config, log
+from app import config, log, pricing
 
 
 class OutOfStock(Exception):
@@ -22,7 +22,7 @@ class ProviderUnavailable(Exception):
 def place_order(customer_id, priced):
     """Ask the provider to create the order, trying again if it fails. Returns the provider's order."""
     items = [{"sku": line["sku"], "quantity": line["quantity"]} for line in priced["lines"]]
-    amount_cents = int(priced["total"] * 100)
+    amount_cents = pricing.to_cents(priced["total"])  # not int(total * 100): 19.99 * 100 is 1998.99...
 
     for attempt in range(1, config.MAX_ATTEMPTS + 1):
         reference = uuid.uuid4().hex

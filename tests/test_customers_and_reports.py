@@ -41,3 +41,14 @@ def test_the_report_for_a_day_without_orders(client):
     report = client.get("/reports/daily", params={"date": "2020-01-01"}).json()
     assert report["orders"] == 0
     assert report["revenue"] == 0
+
+
+def test_the_daily_report_leaves_out_cancelled_orders(client):
+    # Complaint 7: cancelled and refunded orders were counted as sold.
+    place(client, {"KETTLE": 1}, request_id="a")
+    cancelled = place(client, {"GRINDER": 1}, request_id="b").json()
+    client.post("/orders/%d/cancel" % cancelled["order_id"])
+    report = client.get("/reports/daily").json()
+    assert report["orders"] == 1
+    assert report["revenue"] == 19.99
+    assert report["units_sold"] == {"KETTLE": 1}
