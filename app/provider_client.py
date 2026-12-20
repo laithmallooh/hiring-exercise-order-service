@@ -46,7 +46,7 @@ class ProviderRefused(Exception):
 # wait again (that turned one 30-second wait into 7 minutes on 4 November).
 # So we remember until when it asked us to wait, and never call before then.
 
-_wait_until = 0.0  # time.monotonic() before which we must not call create_order
+_wait_until = 0.0  # time.monotonic() before which we do not call the provider
 _wait_lock = threading.Lock()
 SAFETY_MARGIN = 0.05  # seconds
 
