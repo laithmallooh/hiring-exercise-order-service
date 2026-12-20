@@ -258,3 +258,32 @@ def test_waits_count_as_attempts(client):
     assert response.status_code == 503
     assert len(provider.calls()) == 3
     assert called_too_early() == []
+
+
+# --- Cancelling checks what the provider answered (S8) ---------------------------------
+
+def test_cancelling_when_the_provider_already_cancelled_it(client):
+    order = place(client, {"KETTLE": 1}).json()
+    provider.cancel_order(order["provider_order_id"])  # cancelled there, but still billed
+    cancelled = client.post("/orders/%d/cancel" % order["order_id"])
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancelled"
+    assert provider.get_order(order["provider_order_id"]).body["order"]["amount_cents"] == 0
+
+
+def test_a_refund_that_fails_leaves_the_order_confirmed(client, monkeypatch):
+    from types import SimpleNamespace
+
+    order = place(client, {"KETTLE": 1}).json()
+    real_set_amount = provider.set_amount
+    monkeypatch.setattr(provider, "set_amount", lambda *args: SimpleNamespace(
+        status=404, body={"error": "not_found"}, retry_after=None))
+    response = client.post("/orders/%d/cancel" % order["order_id"])
+    assert response.status_code == 503
+    assert client.get("/orders/%d" % order["order_id"]).json()["status"] == "confirmed"
+
+    # Once the provider answers again, cancelling again finishes the job.
+    monkeypatch.setattr(provider, "set_amount", real_set_amount)
+    again = client.post("/orders/%d/cancel" % order["order_id"]).json()
+    assert (again["status"], again["charged"]) == ("cancelled", 0)
+    assert provider.get_order(order["provider_order_id"]).body["order"]["amount_cents"] == 0

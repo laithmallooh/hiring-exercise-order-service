@@ -82,7 +82,13 @@ def cancel_order(order_id):
         raise NoSuchOrder()
     if order["status"] == "cancelled":
         return order
-    provider_client.cancel_and_refund(order["provider_order_id"])
+    try:
+        provider_client.cancel_and_refund(order["provider_order_id"])
+    except ProviderUnavailable:
+        # Not both cancelled and refunded at the provider: the order stays confirmed,
+        # so what we show is still true. Cancelling again later finishes the job.
+        log.error("orders", "cancel_failed", order=order_id)
+        raise
     db.mark_cancelled(order_id)
     log.info("orders", "cancelled", order=order_id)
     return db.get_order(order_id)

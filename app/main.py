@@ -108,6 +108,11 @@ def cancel_order(order_id: int = Path(gt=0, le=2**31)):
         return orders.cancel_order(order_id)
     except orders.NoSuchOrder:
         raise HTTPException(status_code=404, detail="No such order")
+    except orders.ProviderBusy as busy:
+        raise HTTPException(status_code=503, detail="The fulfilment provider is busy",
+                            headers={"Retry-After": str(busy.retry_after)})
+    except orders.ProviderUnavailable:
+        raise HTTPException(status_code=503, detail="Could not cancel at the fulfilment provider; try again")
 
 
 # --- Customers ----------------------------------------------------------------------
