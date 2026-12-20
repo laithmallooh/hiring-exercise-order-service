@@ -125,7 +125,11 @@ def get_customer(customer_id: str):
 @app.post("/customers/{customer_id}/credit")
 def add_credit(customer_id: str, credit: CreditRequest):
     """Support staff give a customer shop credit, for example to say sorry."""
-    balance = db.add_credit(customer_id, credit.amount, credit.note)
+    try:
+        balance = db.add_credit(customer_id, credit.amount, credit.note)
+    except db.CreditLimit:
+        log.info("credit", "refused", customer=customer_id, amount=credit.amount, reason="above_limit")
+        raise HTTPException(status_code=409, detail="A customer may not hold more than 25.00 of shop credit")
     log.info("credit", "added", customer=customer_id, amount=credit.amount)
     return {"customer_id": customer_id, "credit": balance}
 

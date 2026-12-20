@@ -4,6 +4,7 @@ import sqlite3
 import uuid
 
 from app import clock, config
+from app.pricing import to_cents
 
 
 def connect():
@@ -191,15 +192,37 @@ def to_order(connection, row):
 
 # --- Customer credit ---------------------------------------------------------------
 
+CREDIT_LIMIT_CENTS = 2500  # a customer never holds more than 25.00 of shop credit
+
+
+class CreditLimit(Exception):
+    """The credit would take the customer above the limit."""
+
+
 def add_credit(customer_id, amount, note):
-    """Give a customer credit to spend in the shop. Returns the new balance."""
+    """Give a customer credit to spend in the shop. Returns the new balance.
+
+    Refused with CreditLimit if it would take them above 25.00. The check and
+    the insert are one transaction, so two grants at the same moment cannot
+    both slip under the limit.
+    """
     connection = connect()
-    connection.execute(
-        "INSERT INTO credits (customer_id, amount, note, created_at) VALUES (?, ?, ?, ?)",
-        (customer_id, amount, note, clock.timestamp()),
-    )
-    connection.commit()
-    connection.close()
+    connection.isolation_level = None  # we run the transaction ourselves
+    try:
+        connection.execute("BEGIN IMMEDIATE")  # nobody else writes until we are done
+        balance = connection.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM credits WHERE customer_id = ?", (customer_id,)
+        ).fetchone()[0]
+        if to_cents(balance) + to_cents(amount) > CREDIT_LIMIT_CENTS:
+            connection.execute("ROLLBACK")
+            raise CreditLimit()
+        connection.execute(
+            "INSERT INTO credits (customer_id, amount, note, created_at) VALUES (?, ?, ?, ?)",
+            (customer_id, amount, note, clock.timestamp()),
+        )
+        connection.execute("COMMIT")
+    finally:
+        connection.close()
     return credit_balance(customer_id)
 
 

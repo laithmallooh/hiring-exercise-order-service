@@ -52,3 +52,36 @@ def test_the_daily_report_leaves_out_cancelled_orders(client):
     assert report["orders"] == 1
     assert report["revenue"] == 19.99
     assert report["units_sold"] == {"KETTLE": 1}
+
+
+# --- Shop credit never goes above 25.00 (S7) ------------------------------------------
+
+def give(client, amount, customer_id="cust-7"):
+    return client.post("/customers/%s/credit" % customer_id, json={"amount": amount, "note": "Sorry"})
+
+
+def test_credit_up_to_exactly_25(client):
+    assert give(client, 20).status_code == 200
+    response = give(client, 5)
+    assert response.status_code == 200
+    assert response.json()["credit"] == 25.00
+
+
+def test_credit_above_25_is_refused(client):
+    give(client, 20)
+    assert give(client, 5.01).status_code == 409
+    assert client.get("/customers/cust-7").json()["credit"] == 20.00
+
+
+def test_one_grant_above_25_is_refused(client):
+    # That week cust-0114 got 30.00 and cust-0128 got 40.00.
+    assert give(client, 30).status_code == 409
+    assert client.get("/customers/cust-7").json()["credit"] == 0
+
+
+def test_the_limit_is_compared_in_cents(client):
+    # 0.1 + 0.2 is 0.30000000000000004 in floats; in cents it is exactly 30.
+    give(client, 24.7)
+    give(client, 0.1)
+    assert give(client, 0.2).status_code == 200
+    assert client.get("/customers/cust-7").json()["credit"] == 25.00
